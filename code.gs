@@ -57,6 +57,8 @@ function doPost(e) {
       result = handleDeleteEmployee(body);
     } else if (action === "saveAccessRules") {
       result = handleSaveAccessRules(body);
+    } else if (action === "backfillEmptyCategories") {
+      result = handleBackfillEmptyCategories(body);
     } else {
       result = { 
         status: "error", 
@@ -1427,9 +1429,22 @@ function handleBatchActivity(body) {
     if (!data) return { status: "error", message: "Sheet 'working' tidak ditemukan" };
 
     var headers = data[0];
-    var getIdx = function(patterns) {
-      return headers.findIndex(function(h) { return patterns.test(String(h).trim()); });
-    };
+
+    // Ensure we have Tgl and Category columns in the sheet
+    var hasTgl = false;
+    var hasCat = false;
+    for (var i = 0; i < headers.length; i++) {
+      var h = String(headers[i]).trim().toLowerCase();
+      if (h === "tgl") hasTgl = true;
+      if (h === "category" || h === "kategori") hasCat = true;
+    }
+
+    if (!hasTgl) {
+      headers.push("Tgl");
+    }
+    if (!hasCat) {
+      headers.push("Category");
+    }
 
     var idxPog = headers.findIndex(function(h) {
       return /^pog$|^selisih$/i.test(String(h).trim());
@@ -1437,10 +1452,31 @@ function handleBatchActivity(body) {
     if (idxPog === -1) {
       headers.push("POG");
       idxPog = headers.length - 1;
-      var ss = SpreadsheetApp.getActiveSpreadsheet();
-      var workingSheet = ss.getSheetByName("working");
-      workingSheet.getRange(1, 1, 1, headers.length).setValues([headers]);
     }
+
+    // Always make sure each row in data is padded to headers.length
+    for (var i = 1; i < data.length; i++) {
+      while (data[i].length < headers.length) {
+        data[i].push("");
+      }
+    }
+
+    var getIdx = function(patterns) {
+      return headers.findIndex(function(h) { return patterns.test(String(h).trim()); });
+    };
+
+    var getIdxList = function(patterns) {
+      var indices = [];
+      for (var i = 0; i < headers.length; i++) {
+        if (patterns.test(String(headers[i]).trim())) {
+          indices.push(i);
+        }
+      }
+      return indices;
+    };
+
+    var timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+    var catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
 
     var idx = {
       time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
@@ -1460,6 +1496,97 @@ function handleBatchActivity(body) {
       cluster: getIdx(/^cluster$/i),
       pog: idxPog
     };
+
+    var now = getJakartaDate();
+    var pad = function(n) { return String(n).padStart(2, "0"); };
+    var timestamp = pad(now.getDate()) + "/" + pad(now.getMonth() + 1) + "/" + now.getFullYear() + " " + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
+
+    // Backfill existing empty timestamp and category data as requested
+    var channelData = getSheetValues("channel") || [];
+    var channelCategoryMap = {};
+    if (channelData && channelData.length > 1) {
+      var chanHeaders = channelData[0];
+      var chanIdxName = chanHeaders.findIndex(function(h) { return /name|nama|channel|kiosk/i.test(String(h).trim()); });
+      var chanIdxCat = chanHeaders.findIndex(function(h) { return /kategori|category|klasifikasi/i.test(String(h).trim()); });
+      if (chanIdxName !== -1 && chanIdxCat !== -1) {
+        for (var c = 1; c < channelData.length; c++) {
+          var cRow = channelData[c];
+          var cName = String(cRow[chanIdxName] || "").trim().toLowerCase();
+          var cCat = String(cRow[chanIdxCat] || "").trim();
+          if (cName) {
+            channelCategoryMap[cName] = cCat;
+          }
+        }
+      }
+    }
+
+    function getGasCategory(kioskName, itemCat) {
+      if (itemCat && itemCat !== "-" && itemCat.toLowerCase() !== "uncategorized" && itemCat.toLowerCase() !== "n/a") {
+        return itemCat;
+      }
+      var cleanKName = String(kioskName || "").trim().toLowerCase();
+      if (channelCategoryMap[cleanKName]) {
+        return channelCategoryMap[cleanKName];
+      }
+      if (cleanKName.indexOf("distributor") !== -1 || cleanKName.indexOf("distr") !== -1 || cleanKName.indexOf("gudang") !== -1 || cleanKName.indexOf("warehouse") !== -1 || cleanKName.indexOf("subd") !== -1) {
+        return "Distributor";
+      } else if (/\br1\b|toko r1|mitra r1|kiosk r1/i.test(cleanKName)) {
+        return "R1";
+      } else if (/\br2\b|toko r2|mitra r2|kiosk r2/i.test(cleanKName)) {
+        return "R2";
+      }
+      return "R1";
+    }
+
+    var kioskIdxForBackfill = idx.kiosk;
+    for (var i = 1; i < data.length; i++) {
+      var row = data[i];
+      
+      // 1. Fill empty timestamp/tgl columns
+      var hasValidTime = false;
+      timeCols.forEach(function(colIdx) {
+        if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+          hasValidTime = true;
+        }
+      });
+      if (!hasValidTime) {
+        timeCols.forEach(function(colIdx) {
+          row[colIdx] = timestamp;
+        });
+      } else {
+        var existingTimeVal = "";
+        timeCols.forEach(function(colIdx) {
+          if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+            existingTimeVal = String(row[colIdx]).trim();
+          }
+        });
+        timeCols.forEach(function(colIdx) {
+          if (row[colIdx] === undefined || row[colIdx] === null || String(row[colIdx]).trim() === "") {
+            row[colIdx] = existingTimeVal;
+          }
+        });
+      }
+
+      // 2. Fill empty category columns
+      var kioskNameVal = kioskIdxForBackfill !== -1 ? String(row[kioskIdxForBackfill] || "").trim() : "";
+      var existingCatVal = "";
+      catCols.forEach(function(colIdx) {
+        if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "" && String(row[colIdx]).trim().toLowerCase() !== "uncategorized") {
+          existingCatVal = String(row[colIdx]).trim();
+        }
+      });
+
+      if (!existingCatVal && kioskNameVal) {
+        existingCatVal = getGasCategory(kioskNameVal);
+      }
+      if (!existingCatVal) {
+        existingCatVal = "R1";
+      }
+
+      catCols.forEach(function(colIdx) {
+        row[colIdx] = existingCatVal;
+      });
+    }
 
     var monthIndices = getMonthIndices(headers);
     var updMonthIndices = getUpdMonthIndices(headers);
@@ -1551,20 +1678,38 @@ function handleBatchActivity(body) {
 
           if (idx.qty !== -1) data[rowIndex][idx.qty] = item.stock;
           if (idx.cond !== -1) data[rowIndex][idx.cond] = item.condition;
-          if (idx.time !== -1) data[rowIndex][idx.time] = timestamp;
+          
+          timeCols.forEach(function(colIdx) {
+            data[rowIndex][colIdx] = timestamp;
+          });
+
           if (idx.user !== -1) data[rowIndex][idx.user] = item.user || body.user;
           var resolvedArea = getUserProvince(item.user || body.user, empData) || body.area || "";
           if (idx.area !== -1 && resolvedArea) data[rowIndex][idx.area] = resolvedArea;
           if (idx.agingExp !== -1 && agingExpVal !== "") data[rowIndex][idx.agingExp] = agingExpVal;
           if (idx.cluster !== -1 && clusterVal !== "") data[rowIndex][idx.cluster] = clusterVal;
-          if (idx.cat !== -1 && (item.category || body.category)) data[rowIndex][idx.cat] = item.category || body.category;
+          
+          var rowCatVal = getGasCategory(item.kiosk, item.category || body.category);
+          catCols.forEach(function(colIdx) {
+            data[rowIndex][colIdx] = rowCatVal;
+          });
+
           if (idx.pog !== -1) data[rowIndex][idx.pog] = pogVal;
         } else {
           var newRow = [];
           for (var c = 0; c < headers.length; c++) newRow.push("");
-          if (idx.time !== -1) newRow[idx.time] = timestamp;
+          
+          timeCols.forEach(function(colIdx) {
+            newRow[colIdx] = timestamp;
+          });
+
           if (idx.kiosk !== -1) newRow[idx.kiosk] = item.kiosk;
-          if (idx.cat !== -1) newRow[idx.cat] = item.category || body.category || "";
+          
+          var rowCatVal = getGasCategory(item.kiosk, item.category || body.category);
+          catCols.forEach(function(colIdx) {
+            newRow[colIdx] = rowCatVal;
+          });
+
           if (idx.user !== -1) newRow[idx.user] = item.user || body.user;
           if (idx.lot !== -1) newRow[idx.lot] = String(item.lot).toUpperCase();
 
@@ -1621,9 +1766,22 @@ function handleConsolidateDatabase(body) {
 
     var empData = empDataRaw || [];
     var headers = data[0];
-    var getIdx = function(patterns) {
-      return headers.findIndex(function(h) { return patterns.test(String(h).trim()); });
-    };
+
+    // Ensure we have Tgl and Category columns in the sheet
+    var hasTgl = false;
+    var hasCat = false;
+    for (var i = 0; i < headers.length; i++) {
+      var h = String(headers[i]).trim().toLowerCase();
+      if (h === "tgl") hasTgl = true;
+      if (h === "category" || h === "kategori") hasCat = true;
+    }
+
+    if (!hasTgl) {
+      headers.push("Tgl");
+    }
+    if (!hasCat) {
+      headers.push("Category");
+    }
 
     var idxPog = headers.findIndex(function(h) {
       return /^pog$|^selisih$/i.test(String(h).trim());
@@ -1633,9 +1791,34 @@ function handleConsolidateDatabase(body) {
       idxPog = headers.length - 1;
     }
 
+    // Always make sure each row in data is padded to headers.length
+    for (var i = 1; i < data.length; i++) {
+      while (data[i].length < headers.length) {
+        data[i].push("");
+      }
+    }
+
+    var getIdx = function(patterns) {
+      return headers.findIndex(function(h) { return patterns.test(String(h).trim()); });
+    };
+
+    var getIdxList = function(patterns) {
+      var indices = [];
+      for (var i = 0; i < headers.length; i++) {
+        if (patterns.test(String(headers[i]).trim())) {
+          indices.push(i);
+        }
+      }
+      return indices;
+    };
+
+    var timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+    var catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
+
     var idx = {
       time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
       kiosk: getIdx(/^channel$|^kiosk$/i),
+      cat: getIdx(/^category$|^kategori$|^klasifikasi$|^cat$/i),
       user: getIdx(/^name checker$|^nama checker$|^user$|^pic$|^checker$/i),
       lot: getIdx(/^lot package$|^lot$/i),
       qty: getIdx(/^quantity \(kg\)|^qty$|^stock$|^kg$/i),
@@ -1650,6 +1833,97 @@ function handleConsolidateDatabase(body) {
       cluster: getIdx(/^cluster$/i),
       pog: idxPog
     };
+
+    var now = getJakartaDate();
+    var pad = function(n) { return String(n).padStart(2, "0"); };
+    var timestamp = pad(now.getDate()) + "/" + pad(now.getMonth() + 1) + "/" + now.getFullYear() + " " + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
+
+    // Fetch channel category map for backfilling categories
+    var channelData = getSheetValues("channel") || [];
+    var channelCategoryMap = {};
+    if (channelData && channelData.length > 1) {
+      var chanHeaders = channelData[0];
+      var chanIdxName = chanHeaders.findIndex(function(h) { return /name|nama|channel|kiosk/i.test(String(h).trim()); });
+      var chanIdxCat = chanHeaders.findIndex(function(h) { return /kategori|category|klasifikasi/i.test(String(h).trim()); });
+      if (chanIdxName !== -1 && chanIdxCat !== -1) {
+        for (var c = 1; c < channelData.length; c++) {
+          var cRow = channelData[c];
+          var cName = String(cRow[chanIdxName] || "").trim().toLowerCase();
+          var cCat = String(cRow[chanIdxCat] || "").trim();
+          if (cName) {
+            channelCategoryMap[cName] = cCat;
+          }
+        }
+      }
+    }
+
+    function getGasCategory(kioskName, itemCat) {
+      if (itemCat && itemCat !== "-" && itemCat.toLowerCase() !== "uncategorized" && itemCat.toLowerCase() !== "n/a") {
+        return itemCat;
+      }
+      var cleanKName = String(kioskName || "").trim().toLowerCase();
+      if (channelCategoryMap[cleanKName]) {
+        return channelCategoryMap[cleanKName];
+      }
+      if (cleanKName.indexOf("distributor") !== -1 || cleanKName.indexOf("distr") !== -1 || cleanKName.indexOf("gudang") !== -1 || cleanKName.indexOf("warehouse") !== -1 || cleanKName.indexOf("subd") !== -1) {
+        return "Distributor";
+      } else if (/\br1\b|toko r1|mitra r1|kiosk r1/i.test(cleanKName)) {
+        return "R1";
+      } else if (/\br2\b|toko r2|mitra r2|kiosk r2/i.test(cleanKName)) {
+        return "R2";
+      }
+      return "R1";
+    }
+
+    var kioskIdxForBackfill = idx.kiosk;
+    for (var i = 1; i < data.length; i++) {
+      var row = data[i];
+      
+      // 1. Fill empty timestamp/tgl columns
+      var hasValidTime = false;
+      timeCols.forEach(function(colIdx) {
+        if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+          hasValidTime = true;
+        }
+      });
+      if (!hasValidTime) {
+        timeCols.forEach(function(colIdx) {
+          row[colIdx] = timestamp;
+        });
+      } else {
+        var existingTimeVal = "";
+        timeCols.forEach(function(colIdx) {
+          if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+            existingTimeVal = String(row[colIdx]).trim();
+          }
+        });
+        timeCols.forEach(function(colIdx) {
+          if (row[colIdx] === undefined || row[colIdx] === null || String(row[colIdx]).trim() === "") {
+            row[colIdx] = existingTimeVal;
+          }
+        });
+      }
+
+      // 2. Fill empty category columns
+      var kioskNameVal = kioskIdxForBackfill !== -1 ? String(row[kioskIdxForBackfill] || "").trim() : "";
+      var existingCatVal = "";
+      catCols.forEach(function(colIdx) {
+        if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "" && String(row[colIdx]).trim().toLowerCase() !== "uncategorized") {
+          existingCatVal = String(row[colIdx]).trim();
+        }
+      });
+
+      if (!existingCatVal && kioskNameVal) {
+        existingCatVal = getGasCategory(kioskNameVal);
+      }
+      if (!existingCatVal) {
+        existingCatVal = "R1";
+      }
+
+      catCols.forEach(function(colIdx) {
+        row[colIdx] = existingCatVal;
+      });
+    }
 
     var monthIndices = getMonthIndices(headers);
     var updMonthIndices = getUpdMonthIndices(headers);
@@ -1941,9 +2215,15 @@ function handleConsolidateDatabase(body) {
       var now = getJakartaDate();
       var timestamp = pad(now.getDate()) + "/" + pad(now.getMonth() + 1) + "/" + now.getFullYear() + " " + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
 
-      if (idx.time !== -1) newRow[idx.time] = timestamp;
+      timeCols.forEach(function(colIdx) {
+        newRow[colIdx] = timestamp;
+      });
       if (idx.kiosk !== -1) newRow[idx.kiosk] = g.kiosk;
-      if (idx.cat !== -1) newRow[idx.cat] = g.category || "";
+      
+      var rowCatVal = getGasCategory(g.kiosk, g.category);
+      catCols.forEach(function(colIdx) {
+        newRow[colIdx] = rowCatVal;
+      });
       if (idx.user !== -1) newRow[idx.user] = g.user;
       if (idx.lot !== -1) newRow[idx.lot] = String(g.lot).toUpperCase();
       if (idx.qty !== -1) newRow[idx.qty] = g.monthlyQty[curMonthIdx];
@@ -2126,6 +2406,174 @@ function handleDeleteEmployee(body) {
     } else {
       return { status: "error", message: "Employee dengan nama \"" + body.name + "\" tidak ditemukan" };
     }
+  } catch (error) {
+    return { status: "error", message: error.toString() };
+  }
+}
+
+/**
+ * Backfill empty category and tgl columns in working sheet
+ */
+function handleBackfillEmptyCategories(body) {
+  try {
+    var data = getSheetValues("working");
+    if (!data || data.length === 0) {
+      return { status: "error", message: "Sheet 'working' tidak ditemukan atau kosong" };
+    }
+
+    var headers = data[0];
+    
+    // Ensure we have Tgl and Category columns
+    var hasTgl = false;
+    var hasCat = false;
+    for (var i = 0; i < headers.length; i++) {
+      var h = String(headers[i]).trim().toLowerCase();
+      if (h === "tgl") hasTgl = true;
+      if (h === "category" || h === "kategori") hasCat = true;
+    }
+
+    if (!hasTgl) {
+      headers.push("Tgl");
+    }
+    if (!hasCat) {
+      headers.push("Category");
+    }
+
+    // Pad each row
+    for (var i = 1; i < data.length; i++) {
+      while (data[i].length < headers.length) {
+        data[i].push("");
+      }
+    }
+
+    var getIdxList = function(patterns) {
+      var indices = [];
+      for (var i = 0; i < headers.length; i++) {
+        if (patterns.test(String(headers[i]).trim())) {
+          indices.push(i);
+        }
+      }
+      return indices;
+    };
+
+    var getIdx = function(patterns) {
+      return headers.findIndex(function(h) { return patterns.test(String(h).trim()); });
+    };
+
+    var timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+    var catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
+    var idxKiosk = getIdx(/^channel$|^kiosk$/i);
+
+    var now = getJakartaDate();
+    var pad = function(n) { return String(n).padStart(2, "0"); };
+    var timestamp = pad(now.getDate()) + "/" + pad(now.getMonth() + 1) + "/" + now.getFullYear() + " " + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
+
+    // Load channels
+    var channelData = getSheetValues("channel") || [];
+    var channelCategoryMap = {};
+    if (channelData && channelData.length > 1) {
+      var chanHeaders = channelData[0];
+      var chanIdxName = chanHeaders.findIndex(function(h) { return /name|nama|channel|kiosk/i.test(String(h).trim()); });
+      var chanIdxCat = chanHeaders.findIndex(function(h) { return /kategori|category|klasifikasi/i.test(String(h).trim()); });
+      if (chanIdxName !== -1 && chanIdxCat !== -1) {
+        for (var c = 1; c < channelData.length; c++) {
+          var cRow = channelData[c];
+          var cName = String(cRow[chanIdxName] || "").trim().toLowerCase();
+          var cCat = String(cRow[chanIdxCat] || "").trim();
+          if (cName) {
+            channelCategoryMap[cName] = cCat;
+          }
+        }
+      }
+    }
+
+    function getGasCategory(kioskName, itemCat) {
+      if (itemCat && itemCat !== "-" && itemCat.toLowerCase() !== "uncategorized" && itemCat.toLowerCase() !== "n/a") {
+        return itemCat;
+      }
+      var cleanKName = String(kioskName || "").trim().toLowerCase();
+      if (channelCategoryMap[cleanKName]) {
+        return channelCategoryMap[cleanKName];
+      }
+      if (cleanKName.indexOf("distributor") !== -1 || cleanKName.indexOf("distr") !== -1 || cleanKName.indexOf("gudang") !== -1 || cleanKName.indexOf("warehouse") !== -1 || cleanKName.indexOf("subd") !== -1) {
+        return "Distributor";
+      } else if (/\br1\b|toko r1|mitra r1|kiosk r1/i.test(cleanKName)) {
+        return "R1";
+      } else if (/\br2\b|toko r2|mitra r2|kiosk r2/i.test(cleanKName)) {
+        return "R2";
+      }
+      return "R1";
+    }
+
+    var tglFilled = 0;
+    var catFilled = 0;
+
+    for (var i = 1; i < data.length; i++) {
+      var row = data[i];
+
+      // 1. Fill empty timestamp/tgl columns
+      var hasValidTime = false;
+      timeCols.forEach(function(colIdx) {
+        if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+          hasValidTime = true;
+        }
+      });
+
+      if (!hasValidTime) {
+        timeCols.forEach(function(colIdx) {
+          row[colIdx] = timestamp;
+          tglFilled++;
+        });
+      } else {
+        var existingTimeVal = "";
+        timeCols.forEach(function(colIdx) {
+          if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+            existingTimeVal = String(row[colIdx]).trim();
+          }
+        });
+        timeCols.forEach(function(colIdx) {
+          if (row[colIdx] === undefined || row[colIdx] === null || String(row[colIdx]).trim() === "") {
+            row[colIdx] = existingTimeVal;
+            tglFilled++;
+          }
+        });
+      }
+
+      // 2. Fill empty category columns
+      var kioskNameVal = idxKiosk !== -1 ? String(row[idxKiosk] || "").trim() : "";
+      var existingCatVal = "";
+      catCols.forEach(function(colIdx) {
+        if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "" && String(row[colIdx]).trim().toLowerCase() !== "uncategorized") {
+          existingCatVal = String(row[colIdx]).trim();
+        }
+      });
+
+      if (!existingCatVal) {
+        existingCatVal = getGasCategory(kioskNameVal);
+        catCols.forEach(function(colIdx) {
+          row[colIdx] = existingCatVal;
+          catFilled++;
+        });
+      } else {
+        catCols.forEach(function(colIdx) {
+          if (row[colIdx] === undefined || row[colIdx] === null || String(row[colIdx]).trim() === "") {
+            row[colIdx] = existingCatVal;
+            catFilled++;
+          }
+        });
+      }
+    }
+
+    var success = updateSheetValues("working", data);
+    if (!success) {
+      return { status: "error", message: "Gagal menyimpan perubahan ke Google Sheets" };
+    }
+
+    return { 
+      status: "success", 
+      message: "Berhasil mengisi " + catFilled + " kolom category dan " + tglFilled + " kolom tanggal yang kosong di Google Sheets." 
+    };
+
   } catch (error) {
     return { status: "error", message: error.toString() };
   }

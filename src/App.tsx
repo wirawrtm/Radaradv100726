@@ -152,6 +152,14 @@ const getValidCategory = (
   return selected.charAt(0).toUpperCase() + selected.slice(1);
 };
 
+const safeParseFloat = (val: any): number => {
+  if (val === undefined || val === null || val === "") return 0;
+  if (typeof val === "number") return isNaN(val) ? 0 : val;
+  const cleaned = String(val).replace(/,/g, "").trim();
+  const num = Number(cleaned);
+  return isNaN(num) ? 0 : num;
+};
+
 const matchNames = (name1: any, name2: any) => {
   const c1 = cleanForMatch(name1);
   const c2 = cleanForMatch(name2);
@@ -638,7 +646,7 @@ const EditModal = ({ isOpen, onClose, item, onSave, isSaving, allHybrids = [] })
   const prevMonthIdx = currentMonthIdx === 0 ? 11 : currentMonthIdx - 1;
   const prevMonthKey = monthsKeys[prevMonthIdx];
   const prevMonthLabel = prevMonthKey.toUpperCase();
-  const prevVal = item && item[prevMonthKey] !== undefined ? Number(item[prevMonthKey]) : 0;
+  const prevVal = item && item[prevMonthKey] !== undefined ? safeParseFloat(item[prevMonthKey]) : 0;
 
   const handleSaveClick = () => {
     onSave(item.id, newQty, {});
@@ -1531,6 +1539,89 @@ const EmployeeDeleteModal = ({
   );
 };
 
+const extractExpFromLot = (lotNo: string | undefined | null): string => {
+  if (!lotNo) return "N/A";
+  const raw = String(lotNo).trim().toUpperCase();
+  if (!raw || raw === "N/A" || raw === "-") return "N/A";
+
+  const months = [
+    "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+    "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
+  ];
+
+  // Clean to alphanumeric
+  const clean = raw.replace(/[^A-Z0-9]/g, "");
+
+  // 1. Check for 8 digits DDMMYYYY
+  const digit8Matches = clean.match(/\d{8}/g);
+  if (digit8Matches) {
+    for (const mStr of digit8Matches) {
+      let d = parseInt(mStr.slice(0, 2), 10);
+      let m = parseInt(mStr.slice(2, 4), 10);
+      let y = parseInt(mStr.slice(4, 8), 10);
+
+      if (m > 12 && d >= 1 && d <= 12) {
+        const temp = d; d = m; m = temp;
+      }
+      if (d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 2020 && y <= 2050) {
+        const dayStr = String(d).padStart(2, "0");
+        const yearStr = String(y).slice(-2);
+        return `${dayStr}/${months[m - 1]}/${yearStr}`;
+      }
+    }
+  }
+
+  // 2. Check for 6 digits (DDMMYY or YYMMDD)
+  const digit6Matches = clean.match(/\d{6}/g);
+  if (digit6Matches) {
+    for (const mStr of digit6Matches) {
+      let d = parseInt(mStr.slice(0, 2), 10);
+      let m = parseInt(mStr.slice(2, 4), 10);
+      let y = parseInt(mStr.slice(4, 6), 10);
+
+      if (y >= 20 && y <= 50) {
+        if (m > 12 && d >= 1 && d <= 12) {
+          const temp = d; d = m; m = temp;
+        }
+        if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+          const dayStr = String(d).padStart(2, "0");
+          const yearStr = String(y).padStart(2, "0");
+          return `${dayStr}/${months[m - 1]}/${yearStr}`;
+        }
+      }
+
+      let yy = parseInt(mStr.slice(0, 2), 10);
+      let mm = parseInt(mStr.slice(2, 4), 10);
+      let dd = parseInt(mStr.slice(4, 6), 10);
+      if (yy >= 20 && yy <= 50 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+        const dayStr = String(dd).padStart(2, "0");
+        const yearStr = String(yy).padStart(2, "0");
+        return `${dayStr}/${months[mm - 1]}/${yearStr}`;
+      }
+    }
+  }
+
+  // 3. Fallback: match 6 digits in raw string
+  const match = raw.match(/(\d{2})(\d{2})(\d{2})/);
+  if (match) {
+    let d = parseInt(match[1], 10);
+    let m = parseInt(match[2], 10);
+    let y = parseInt(match[3], 10);
+
+    if (m > 12 && d >= 1 && d <= 12) {
+      const temp = d; d = m; m = temp;
+    }
+
+    if (d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 20 && y <= 50) {
+      const dayStr = String(d).padStart(2, "0");
+      const yearStr = String(y).padStart(2, "0");
+      return `${dayStr}/${months[m - 1]}/${yearStr}`;
+    }
+  }
+
+  return "N/A";
+};
+
 const DetailItemSection = ({
   items,
   onEdit,
@@ -1623,7 +1714,7 @@ const DetailItemSection = ({
                     </p>
                     <div className="px-2 py-0.5 rounded-full bg-red-100/50 border border-red-200 mt-0.5">
                       <p className="text-[8.5px] font-bold text-red-700 uppercase tracking-wide">
-                        EXP: {item.expired}
+                        EXP: {(!item.expired || item.expired === "N/A" || item.expired === "-") ? extractExpFromLot(item.lot) : item.expired}
                       </p>
                     </div>
                   </div>
@@ -1648,7 +1739,7 @@ const DetailItemSection = ({
                     const prevMonthKey = monthsKeys[prevMonthIdx];
                     const prevVal =
                       item[prevMonthKey] !== undefined
-                        ? Number(item[prevMonthKey])
+                        ? safeParseFloat(item[prevMonthKey])
                         : 0;
                     return (
                       <p className="text-[10px] text-[#8E94B7] mt-0.5 font-medium">
@@ -1673,7 +1764,7 @@ const DetailItemSection = ({
                   <div className="w-px h-3.5 bg-white/25 flex-shrink-0" />
                   <p className="text-[11px] font-black text-white flex-shrink-0">
                     {(() => {
-                      const num = Number(item.stock);
+                      const num = safeParseFloat(item.stock);
                       if (!isNaN(num) && num < 1) {
                         return num.toFixed(2);
                       }
@@ -3039,10 +3130,10 @@ const Dashboard = ({
         .map((d, index) => {
           const currVal =
             d[currentMonthKey] !== undefined
-              ? Number(d[currentMonthKey])
-              : Number(d.stock || 0);
+              ? safeParseFloat(d[currentMonthKey])
+              : safeParseFloat(d.stock);
           const prevVal =
-            d[prevMonthKey] !== undefined ? Number(d[prevMonthKey]) : 0;
+            d[prevMonthKey] !== undefined ? safeParseFloat(d[prevMonthKey]) : 0;
 
           let finalCondition = d.condition || "tetap";
           if (prevVal > 0) {
@@ -3062,6 +3153,7 @@ const Dashboard = ({
 
           return {
             ...d,
+            stock: currVal, // Use current month's stock instead of the shipping stock!
             id: d.id || `db_${index}_${d.lot}`, // Fallback ID jika tidak ada
             originalStock: d.stock,
             originalUser: d.user || "",
@@ -3430,20 +3522,70 @@ const Dashboard = ({
         if (res.status === "success" && res.data) {
           setLotIntel(res.data);
           setIsLotNotFound(false);
-        } else {
-          setLotIntel(null);
-          setIsLotNotFound(true);
+          setIsLotChecking(false);
+          return;
         }
       } catch (e) {
-        setLotIntel(null);
-        setIsLotNotFound(true);
-      } finally {
-        setIsLotChecking(false);
+        // Fallback to local
       }
+
+      // Local fallback: search working sheet first
+      const cleanTarget = lotNo.trim().toUpperCase().replace(/[^A-Z0-9]/g, "");
+      const foundInWorking = Array.isArray(rawWorkingData)
+        ? rawWorkingData.find(
+            (w) =>
+              w.lot &&
+              (String(w.lot).trim().toUpperCase() === lotNo.trim().toUpperCase() ||
+                String(w.lot).toUpperCase().replace(/[^A-Z0-9]/g, "") === cleanTarget),
+          )
+        : null;
+
+      if (foundInWorking) {
+        const rawWExp = foundInWorking.expired || foundInWorking.expDate || "N/A";
+        const finalWExp = (rawWExp === "N/A" || rawWExp === "-") ? extractExpFromLot(lotNo) : rawWExp;
+        setLotIntel({
+          desc: foundInWorking.hybrid || "",
+          crops: foundInWorking.crops || "",
+          drDate: foundInWorking.drDate || "N/A",
+          expDate: finalWExp,
+          aging: foundInWorking.aging || "-",
+        });
+        setIsLotNotFound(false);
+        setIsLotChecking(false);
+        return;
+      }
+
+      const foundInDr = Array.isArray(drSalesData)
+        ? drSalesData.find(
+            (d) =>
+              d.lot &&
+              (String(d.lot).trim().toUpperCase() === lotNo.trim().toUpperCase() ||
+                String(d.lot).toUpperCase().replace(/[^A-Z0-9]/g, "") === cleanTarget),
+          )
+        : null;
+
+      if (foundInDr) {
+        const rawDrExp = foundInDr.expired || foundInDr.expDate || "N/A";
+        const finalDrExp = (rawDrExp === "N/A" || rawDrExp === "-") ? extractExpFromLot(lotNo) : rawDrExp;
+        setLotIntel({
+          desc: foundInDr.hybrid || foundInDr.desc || "",
+          crops: foundInDr.crops || "",
+          drDate: foundInDr.drDate || "N/A",
+          expDate: finalDrExp,
+          aging: foundInDr.aging || "-",
+        });
+        setIsLotNotFound(false);
+        setIsLotChecking(false);
+        return;
+      }
+
+      setLotIntel(null);
+      setIsLotNotFound(true);
+      setIsLotChecking(false);
     };
     const timer = setTimeout(checkLot, 600);
     return () => clearTimeout(timer);
-  }, [lotNo]);
+  }, [lotNo, drSalesData, rawWorkingData]);
 
   useEffect(() => {
     const handleClickOutside = (event) => {
@@ -3461,13 +3603,44 @@ const Dashboard = ({
   };
 
   const formatDateToAppFormat = (dateStr: string) => {
-    if (!dateStr) return "N/A";
-    const date = new Date(dateStr);
-    if (isNaN(date.getTime())) return "N/A";
-    const day = String(date.getDate()).padStart(2, "0");
-    const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-    const year = String(date.getFullYear()).substring(2);
-    return `${day}/${months[date.getMonth()]}/${year}`;
+    if (!dateStr || dateStr === "N/A" || dateStr === "-") return "N/A";
+    const str = String(dateStr).trim();
+    if (!str) return "N/A";
+
+    // Handle HTML input date: YYYY-MM-DD
+    if (/^\d{4}-\d{2}-\d{2}$/.test(str)) {
+      const [y, m, d] = str.split("-");
+      const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+      const mIdx = parseInt(m, 10) - 1;
+      return `${d.padStart(2, "0")}/${months[mIdx] || "JAN"}/${y.substring(2)}`;
+    }
+
+    // Handle DD/MM/YYYY or DD-MM-YYYY or DD-MMM-YY
+    const parts = str.split(/[\s/\-\.:]+/);
+    if (parts.length >= 3) {
+      const day = parseInt(parts[0], 10);
+      const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+      let mIdx = parseInt(parts[1], 10) - 1;
+      if (isNaN(mIdx)) {
+        const lower = parts[1].toLowerCase();
+        mIdx = months.findIndex((m) => lower.startsWith(m.toLowerCase()));
+      }
+      let y = parseInt(parts[2], 10);
+      if (y < 100) y += 2000;
+      if (!isNaN(day) && mIdx >= 0 && mIdx < 12 && !isNaN(y)) {
+        return `${String(day).padStart(2, "0")}/${months[mIdx]}/${String(y).substring(2)}`;
+      }
+    }
+
+    const date = new Date(str);
+    if (!isNaN(date.getTime())) {
+      const day = String(date.getDate()).padStart(2, "0");
+      const months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+      const year = String(date.getFullYear()).substring(2);
+      return `${day}/${months[date.getMonth()]}/${year}`;
+    }
+
+    return str || "N/A";
   };
 
   const calculateAgingInMonths = (startStr: string) => {
@@ -3492,14 +3665,15 @@ const Dashboard = ({
       cleanHybrid = lotIntel.desc || "Unknown";
       cleanCrops = lotIntel.crops || "";
       cleanDrDate = lotIntel.drDate || "";
-      cleanExpired = lotIntel.expDate || "N/A";
+      const intelExp = lotIntel.expDate;
+      cleanExpired = (intelExp && intelExp !== "N/A" && intelExp !== "-") ? intelExp : extractExpFromLot(cleanLot);
       cleanAging = lotIntel.aging || "-";
     } else if (isLotNotFound) {
       const selectedH = manualHybrid === "CUSTOM" ? manualHybridCustom.trim() : manualHybrid.trim();
       cleanHybrid = selectedH || "Unknown";
       cleanCrops = manualCrop;
       cleanDrDate = manualDrDate ? formatDateToAppFormat(manualDrDate) : "N/A";
-      cleanExpired = manualExpDate ? formatDateToAppFormat(manualExpDate) : "N/A";
+      cleanExpired = manualExpDate ? formatDateToAppFormat(manualExpDate) : extractExpFromLot(cleanLot);
       cleanAging = manualDrDate ? calculateAgingInMonths(manualDrDate) : "-";
     }
 
@@ -3514,7 +3688,7 @@ const Dashboard = ({
       setWorkingData((prev) =>
         prev.map((item, index) => {
           if (index === existingItemIndex) {
-            const nQty = Number(qty);
+            const nQty = safeParseFloat(qty);
             const monthsKeys = [
               "jan",
               "feb",
@@ -3535,7 +3709,7 @@ const Dashboard = ({
               currentMonthIdx === 0 ? 11 : currentMonthIdx - 1;
             const prevMonthKey = monthsKeys[prevMonthIdx];
             const prevVal =
-              item[prevMonthKey] !== undefined ? Number(item[prevMonthKey]) : 0;
+              item[prevMonthKey] !== undefined ? safeParseFloat(item[prevMonthKey]) : 0;
 
             let cond = "tetap";
             if (prevVal === 0) {
@@ -3574,22 +3748,29 @@ const Dashboard = ({
         "des",
       ];
       const currentMonthKey = monthsKeys[new Date().getMonth()];
+      const resolvedCategory = getValidCategory(
+        undefined,
+        undefined,
+        selectedKiosk,
+        workingCategoryMap,
+      );
       const newItem = {
         id: "local_" + Date.now(),
         lot: cleanLot,
         hybrid: cleanHybrid,
         crops: cleanCrops,
         drDate: cleanDrDate,
-        stock: Number(qty),
+        stock: safeParseFloat(qty),
         aging: cleanAging,
         expired: cleanExpired,
         kiosk: selectedKiosk,
         condition: "new", // BARU
         isNew: true,
-        originalStock: Number(qty),
+        originalStock: safeParseFloat(qty),
         user: userData.name,
         timestamp: getCurrentTimestamp(),
-        [currentMonthKey]: Number(qty),
+        category: resolvedCategory,
+        [currentMonthKey]: safeParseFloat(qty),
       };
       setWorkingData((prev) => [newItem, ...prev]);
     }
@@ -3629,9 +3810,9 @@ const Dashboard = ({
     setWorkingData((prev) =>
       prev.map((item) => {
         if (item.id === id) {
-          const nQty = Number(newQty);
+          const nQty = safeParseFloat(newQty);
           const prevVal =
-            item[prevMonthKey] !== undefined ? Number(item[prevMonthKey]) : 0;
+            item[prevMonthKey] !== undefined ? safeParseFloat(item[prevMonthKey]) : 0;
 
           let cond = "tetap";
           if (prevVal === 0) {
@@ -3641,9 +3822,16 @@ const Dashboard = ({
             else if (nQty < prevVal) cond = "berkurang";
             else cond = "tetap";
           }
+          const resolvedCategory = getValidCategory(
+            item.category || (updatedFields as any).category,
+            undefined,
+            item.kiosk || (updatedFields as any).kiosk,
+            workingCategoryMap,
+          );
           return {
             ...item,
             ...updatedFields,
+            category: resolvedCategory,
             stock: nQty,
             condition: cond,
             user: userData.name,
@@ -3713,7 +3901,9 @@ const Dashboard = ({
   const handleUploadActivity = async () => {
     // Ambil hanya list yang tampil (berdasarkan Kiosk yang terpilih)
     const currentKioskItems = workingData.filter(
-      (item) => item.kiosk === selectedKiosk,
+      (item) =>
+        cleanForMatch(item.kiosk) === cleanForMatch(selectedKiosk) ||
+        matchNames(item.kiosk, selectedKiosk),
     );
     if (currentKioskItems.length === 0) return;
 
@@ -4264,8 +4454,17 @@ const Dashboard = ({
     if (isBusinessAnalyst) {
       return kiosks;
     }
-    return kiosks.filter((k) => matchNames(k.pic, userData.name));
-  }, [kiosks, userData.name, isBusinessAnalyst]);
+    const userPicName = userData?.name || "";
+    const direct = kiosks.filter(
+      (k) =>
+        matchNames(k.pic, userPicName) ||
+        (computedTeamProfiles &&
+          getDdaOfUser(k.pic, userPicName, computedTeamProfiles).toLowerCase() ===
+            userPicName.toLowerCase()),
+    );
+    if (direct.length > 0) return direct;
+    return kiosks;
+  }, [kiosks, userData, isBusinessAnalyst, computedTeamProfiles]);
 
   const filteredKiosks = useMemo(
     () =>
@@ -4282,14 +4481,18 @@ const Dashboard = ({
       if (
         selectedKiosk === "Loading Kiosk..." ||
         selectedKiosk === "No Channel Assigned" ||
-        !myKiosks.some((k) => k.name === selectedKiosk)
+        !myKiosks.some(
+          (k) => cleanForMatch(k.name) === cleanForMatch(selectedKiosk),
+        )
       ) {
         setSelectedKiosk(myKiosks[0].name);
       }
+    } else if (kiosks.length > 0) {
+      setSelectedKiosk(kiosks[0].name);
     } else {
       setSelectedKiosk("No Channel Assigned");
     }
-  }, [myKiosks, selectedKiosk]);
+  }, [myKiosks, kiosks, selectedKiosk]);
 
   // Fungsi Parser Tanggal POG
   const parseDateForPog = (timestamp) => {
@@ -4458,12 +4661,19 @@ const Dashboard = ({
         lotMap[key].latestRow = d;
       }
 
-      const pogVal = Number(d.pog) || 0;
+      const pogVal = safeParseFloat(d.pog);
       if (pogVal < 0) {
         lotMap[key].sellIn += Math.abs(pogVal);
       } else if (pogVal > 0) {
         lotMap[key].sellOut += pogVal;
+      }
+
+      const condClean = String(d.condition || "").trim().toLowerCase();
+      if (condClean === "berkurang" && pogVal > 0) {
         lotMap[key].pogAccumulated += pogVal;
+      }
+      if (condClean === "tetap") {
+        lotMap[key].idleStock += safeParseFloat(d.stock);
       }
     });
 
@@ -4474,14 +4684,12 @@ const Dashboard = ({
         item.lastQty =
           prevMonthCol &&
           row[prevMonthCol] !== undefined &&
-          Number(row[prevMonthCol]) > 0
-            ? Number(row[prevMonthCol])
-            : Number(row.lastQty) || 0;
+          safeParseFloat(row[prevMonthCol]) > 0
+            ? safeParseFloat(row[prevMonthCol])
+            : safeParseFloat(row.lastQty);
 
-        // Calculate End of Inv mathematically (Opening + Stock In - POG)
-        item.currentQty = item.lastQty + item.sellIn - item.pogAccumulated;
-
-        item.idleStock = Math.max(0, item.lastQty - item.pogAccumulated);
+        // End of Inv derived directly from Quantity (kg) column (mapped to row.stock)
+        item.currentQty = safeParseFloat(row.stock);
       }
     });
 
@@ -4766,12 +4974,19 @@ const Dashboard = ({
         lotMap[key].latestRow = d;
       }
 
-      const pogVal = Number(d.pog) || 0;
+      const pogVal = safeParseFloat(d.pog);
       if (pogVal < 0) {
         lotMap[key].sellIn += Math.abs(pogVal);
       } else if (pogVal > 0) {
         lotMap[key].sellOut += pogVal;
+      }
+
+      const condClean = String(d.condition || "").trim().toLowerCase();
+      if (condClean === "berkurang" && pogVal > 0) {
         lotMap[key].pogAccumulated += pogVal;
+      }
+      if (condClean === "tetap") {
+        lotMap[key].idleStock += safeParseFloat(d.stock);
       }
     });
 
@@ -4782,14 +4997,12 @@ const Dashboard = ({
         item.lastQty =
           prevMonthCol &&
           row[prevMonthCol] !== undefined &&
-          Number(row[prevMonthCol]) > 0
-            ? Number(row[prevMonthCol])
-            : Number(row.lastQty) || 0;
+          safeParseFloat(row[prevMonthCol]) > 0
+            ? safeParseFloat(row[prevMonthCol])
+            : safeParseFloat(row.lastQty);
 
-        // Calculate End of Inv mathematically (Opening + Stock In - POG)
-        item.currentQty = item.lastQty + item.sellIn - item.pogAccumulated;
-
-        item.idleStock = Math.max(0, item.lastQty - item.pogAccumulated);
+        // End of Inv derived directly from Quantity (kg) column (mapped to row.stock)
+        item.currentQty = safeParseFloat(row.stock);
       }
     });
 
@@ -4985,7 +5198,7 @@ const Dashboard = ({
       // Find max POG across months to estimate capacity
       let maxPogForKiosk = 0;
       monthsSequence.forEach((cfg) => {
-        const val = Number((d as any)[cfg.prop]) || 0;
+        const val = safeParseFloat((d as any)[cfg.prop]);
         if (val > maxPogForKiosk) maxPogForKiosk = val;
       });
       if (maxPogForKiosk === 0) maxPogForKiosk = 100; // default baseline
@@ -4994,7 +5207,7 @@ const Dashboard = ({
       let currentOpening = Math.round(maxPogForKiosk * 1.5 + 40);
 
       monthsSequence.forEach((cfg) => {
-        const pogVal = Number((d as any)[cfg.prop]) || 0;
+        const pogVal = safeParseFloat((d as any)[cfg.prop]);
         const stockInVal = Math.round(pogVal * 1.08 + (pogVal > 0 ? 12 : 3));
         const endingVal = Math.max(0, currentOpening + stockInVal - pogVal);
         const idleVal = Math.min(
@@ -5077,11 +5290,12 @@ const Dashboard = ({
     let totalIdleStock = 0;
 
     pogDataOverviewFiltered.forEach((item) => {
-      totalOpeningStock += Number(item.lastQty || 0);
-      totalSellIn += Number(item.sellIn || 0);
-      totalSellOut += Number(item.sellOut || 0);
-      totalCurrentStock += Number(item.currentQty || 0);
-      totalIdleStock += Number(item.idleStock || 0);
+      const isDistributor = cleanForMatch(item.category) === "distributor";
+      totalOpeningStock += safeParseFloat(item.lastQty);
+      if (isDistributor) totalSellIn += safeParseFloat(item.sellIn);
+      totalSellOut += safeParseFloat(item.sellOut);
+      totalCurrentStock += safeParseFloat(item.currentQty);
+      totalIdleStock += safeParseFloat(item.idleStock);
     });
 
     // Grouping dimension: group by area, province, sales_agronomist, business_solution, material, or distributor
@@ -5146,12 +5360,12 @@ const Dashboard = ({
           idle: 0,
         };
       }
-      groupMap[gVal].pog += Number(item.pog || 0);
-      groupMap[gVal].stock += Number(item.currentQty || 0);
-      groupMap[gVal].sellIn += Number(item.sellIn || 0);
-      groupMap[gVal].sellOut += Number(item.sellOut || 0);
-      groupMap[gVal].opening += Number(item.lastQty || 0);
-      groupMap[gVal].idle += Number(item.idleStock || 0);
+      groupMap[gVal].pog += safeParseFloat(item.pog);
+      groupMap[gVal].stock += safeParseFloat(item.currentQty);
+      groupMap[gVal].sellIn += safeParseFloat(item.sellIn);
+      groupMap[gVal].sellOut += safeParseFloat(item.sellOut);
+      groupMap[gVal].opening += safeParseFloat(item.lastQty);
+      groupMap[gVal].idle += safeParseFloat(item.idleStock);
     });
 
     const areaChartData = Object.values(groupMap).sort((a, b) => {
@@ -5194,8 +5408,8 @@ const Dashboard = ({
       if (!cropMap[crop]) {
         cropMap[crop] = { name: crop, stock: 0, pog: 0 };
       }
-      cropMap[crop].stock += Number(item.currentQty || 0);
-      cropMap[crop].pog += Number(item.pog || 0);
+      cropMap[crop].stock += safeParseFloat(item.currentQty);
+      cropMap[crop].pog += safeParseFloat(item.pog);
     });
     const cropsChartData = Object.values(cropMap).sort(
       (a, b) => b.stock - a.stock,
@@ -5487,14 +5701,16 @@ const Dashboard = ({
           idleStock: 0,
         };
         myItems.forEach((item) => {
+          const isDistributor = cleanForMatch(item.category) === "distributor";
           ownPog.lastQty += Number(item.lastQty) || 0;
           ownPog.currentQty += Number(item.currentQty) || 0;
-          ownPog.sellIn += Number(item.sellIn) || 0;
+          if (isDistributor) ownPog.sellIn += Number(item.sellIn) || 0;
           ownPog.sellOut += Number(item.sellOut) || 0;
           ownPog.totalInv += Number(item.totalInv) || 0;
-          ownPog.pog += Number(item.pog) || 0;
           ownPog.idleStock += Number(item.idleStock) || 0;
         });
+
+        ownPog.pog = ownPog.lastQty + ownPog.sellIn - ownPog.currentQty;
 
         const transPog = { ...ownPog };
         childrenNodes.forEach((child) => {
@@ -5516,6 +5732,7 @@ const Dashboard = ({
 
           // Accumulate own items
           myItems.forEach((item) => {
+            const isDistributor = cleanForMatch(item.category) === "distributor";
             let leafKey = "Unknown";
             if (pogSubGroupBy === "channel" || pogSubGroupBy === "kiosk")
               leafKey = item.kiosk || "Unknown Channel";
@@ -5537,6 +5754,7 @@ const Dashboard = ({
                 totalInv: 0,
                 idleStock: 0,
                 category: item.category,
+                pic: item.pic,
               };
             }
             leafGroups[leafKey].lastQty += Number(item.lastQty) || 0;
@@ -5562,6 +5780,7 @@ const Dashboard = ({
                   totalInv: 0,
                   idleStock: 0,
                   category: cNode.category,
+                  pic: cNode.pic,
                 };
               }
               leafGroups[leafKey].lastQty += Number(cNode.lastQty) || 0;
@@ -5629,19 +5848,21 @@ const Dashboard = ({
               idleStock: 0,
             };
             myItems.forEach((item) => {
+              const isDistributor = cleanForMatch(item.category) === "distributor";
               ownPog.lastQty += Number(item.lastQty) || 0;
               ownPog.currentQty += Number(item.currentQty) || 0;
-              ownPog.sellIn += Number(item.sellIn) || 0;
+              if (isDistributor) ownPog.sellIn += Number(item.sellIn) || 0;
               ownPog.sellOut += Number(item.sellOut) || 0;
               ownPog.totalInv += Number(item.totalInv) || 0;
-              ownPog.pog += Number(item.pog) || 0;
               ownPog.idleStock += Number(item.idleStock) || 0;
             });
+            ownPog.pog = ownPog.lastQty + ownPog.sellIn - ownPog.currentQty;
 
             let finalChildrenOfSelf = [];
             if (pogSubGroupBy !== "subordinate") {
               const leafGroups: Record<string, any> = {};
               myItems.forEach((item) => {
+                const isDistributor = cleanForMatch(item.category) === "distributor";
                 let leafKey = "Unknown";
                 if (pogSubGroupBy === "channel" || pogSubGroupBy === "kiosk")
                   leafKey = item.kiosk || "Unknown Channel";
@@ -5725,6 +5946,7 @@ const Dashboard = ({
       if (pogGroupBy === "area") key = item.area || "Unknown";
       else if (pogGroupBy === "category") key = item.category || "Unknown";
       else if (pogGroupBy === "crops") key = item.crops || "Unknown";
+      else if (pogGroupBy === "area_crops") key = `${item.area || "Unknown"} - ${item.crops || "Unknown"}`;
 
       if (!groups[key]) {
         groups[key] = {
@@ -5753,12 +5975,12 @@ const Dashboard = ({
           });
         }
       }
+      const isDistributor = cleanForMatch(item.category) === "distributor";
       groups[key].lastQty += item.lastQty;
       groups[key].currentQty += item.currentQty;
-      groups[key].sellIn += item.sellIn || 0;
+      if (isDistributor) groups[key].sellIn += item.sellIn || 0;
       groups[key].sellOut += item.sellOut || 0;
       groups[key].totalInv += item.totalInv || 0;
-      groups[key].pog += item.pog;
       groups[key].idleStock += item.idleStock || 0;
 
       // Drill down
@@ -5774,6 +5996,7 @@ const Dashboard = ({
       else if (pogSubGroupBy === "category")
         subKey = item.category || "Unknown";
       else if (pogSubGroupBy === "crops") subKey = item.crops || "Unknown";
+      else if (pogSubGroupBy === "area_crops") subKey = `${item.area || "Unknown"} - ${item.crops || "Unknown"}`;
 
       if (!groups[key].childrenMap[subKey]) {
         groups[key].childrenMap[subKey] = {
@@ -5788,6 +6011,7 @@ const Dashboard = ({
         };
         if (pogSubGroupBy === "channel") {
           groups[key].childrenMap[subKey].category = item.category;
+          groups[key].childrenMap[subKey].pic = item.pic;
         }
       }
       groups[key].childrenMap[subKey].lastQty += item.lastQty;
@@ -5837,6 +6061,7 @@ const Dashboard = ({
 
     return Object.values(groups)
       .map((g: any) => {
+        g.pog = g.lastQty + g.sellIn - g.currentQty;
         let children = [];
 
         if (pogSubGroupBy === "subordinate") {
@@ -6539,6 +6764,7 @@ const Dashboard = ({
       else if (summaryGroupBy === "area") key = item.area;
       else if (summaryGroupBy === "category") key = item.category;
       else if (summaryGroupBy === "crops") key = item.crops;
+      else if (summaryGroupBy === "area_crops") key = `${item.area || "Unknown"} - ${item.crops || "Unknown"}`;
 
       if (!groups[key]) {
         groups[key] = {
@@ -6586,6 +6812,7 @@ const Dashboard = ({
       } else if (summarySubGroupBy === "area") subKey = item.area;
       else if (summarySubGroupBy === "category") subKey = item.category;
       else if (summarySubGroupBy === "crops") subKey = item.crops;
+      else if (summarySubGroupBy === "area_crops") subKey = `${item.area || "Unknown"} - ${item.crops || "Unknown"}`;
 
       if (!groups[key].childrenMap[subKey]) {
         groups[key].childrenMap[subKey] = {
@@ -6600,6 +6827,7 @@ const Dashboard = ({
         };
         if (summarySubGroupBy === "channel") {
           groups[key].childrenMap[subKey].category = item.category;
+          groups[key].childrenMap[subKey].pic = item.pic;
         }
       }
       if (groups[key].childrenMap[subKey][item.cluster] !== undefined) {
@@ -6915,6 +7143,7 @@ const Dashboard = ({
   }, [summaryData, selectedClusters, ALL_CLUSTER_KEYS]);
 
   const overviewUseMt = useMemo(() => {
+    if (filterBelowCrop === "Vegetables") return false;
     const maxVal = Math.max(
       overviewStats.totalOpeningStock || 0,
       overviewStats.totalCurrentStock || 0,
@@ -6924,7 +7153,7 @@ const Dashboard = ({
       totalSummary.selectedTotal || 0
     );
     return maxVal >= 1000;
-  }, [overviewStats, totalSummary]);
+  }, [overviewStats, totalSummary, filterBelowCrop]);
 
   const handleDownloadSummaryExcel = () => {
     const teamMembersCleanSet = new Set(
@@ -7008,6 +7237,18 @@ const Dashboard = ({
   };
 
   const totalPog = useMemo(() => {
+    const teamMembersCleanSet = new Set(
+      activePogMembers.map((m) => cleanForMatch(m)).filter(Boolean),
+    );
+
+    const filteredData = pogDataProcessed.filter((item) => {
+      const picClean = cleanForMatch(item.pic);
+      const isTeamMember =
+        teamMembersCleanSet.has(picClean);
+      const isCropMatch = checkCropMatch(item.crops, filterBelowCrop);
+      return isTeamMember && isCropMatch;
+    });
+
     const total = {
       lastQty: 0,
       currentQty: 0,
@@ -7017,17 +7258,21 @@ const Dashboard = ({
       pog: 0,
       idleStock: 0,
     };
-    aggregatedPogData.forEach((row) => {
-      total.lastQty += row.lastQty || 0;
-      total.currentQty += row.currentQty || 0;
-      total.sellIn += row.sellIn || 0;
-      total.sellOut += row.sellOut || 0;
-      total.totalInv += row.totalInv || 0;
-      total.pog += row.pog || 0;
-      total.idleStock += row.idleStock || 0;
+
+    filteredData.forEach((item) => {
+      const isDistributor = cleanForMatch(item.category) === "distributor";
+      total.lastQty += Number(item.lastQty) || 0;
+      total.currentQty += Number(item.currentQty) || 0;
+      if (isDistributor) total.sellIn += Number(item.sellIn) || 0;
+      total.sellOut += Number(item.sellOut) || 0;
+      total.totalInv += Number(item.totalInv) || 0;
+      total.idleStock += Number(item.idleStock) || 0;
     });
+    
+    total.pog = total.lastQty + total.sellIn - total.currentQty;
+
     return total;
-  }, [aggregatedPogData]);
+  }, [pogDataProcessed, activePogMembers, filterBelowCrop, pogGroupBy, userLevel]);
 
   const totalSummaryPog = useMemo(() => {
     const teamMembersCleanSet = new Set(
@@ -7053,14 +7298,15 @@ const Dashboard = ({
       idleStock: 0,
     };
     filteredData.forEach((row) => {
+      const isDistributor = cleanForMatch(row.category) === "distributor";
       total.lastQty += row.lastQty || 0;
       total.currentQty += row.currentQty || 0;
-      total.sellIn += row.sellIn || 0;
+      if (isDistributor) total.sellIn += row.sellIn || 0;
       total.sellOut += row.sellOut || 0;
       total.totalInv += row.totalInv || 0;
-      total.pog += row.pog || 0;
       total.idleStock += row.idleStock || 0;
     });
+    total.pog = total.lastQty + total.sellIn - total.currentQty;
     return total;
   }, [pogDataProcessed, activeTeamMembers, filterBelowCrop]);
 
@@ -7321,6 +7567,11 @@ const Dashboard = ({
                   </span>
                 )}
             </span>
+            {row.isLeaf && summarySubGroupBy === "channel" && row.pic && (
+              <div className="text-[10px] text-[#8E94B7] mt-1 truncate">
+                {row.pic}
+              </div>
+            )}
             {!row.isLeaf && getStatsForPic(row.name) && (
               <div className="flex gap-1.5 mt-1 ml-6 text-[8.5px] uppercase tracking-wide font-bold text-[#8E94B7] flex-wrap">
                 <span className="bg-[#f4f2ff] px-2 py-0.5 rounded-full border border-[#edecff] flex gap-1">
@@ -7811,6 +8062,11 @@ const Dashboard = ({
                 </span>
               )}
             </span>
+            {row.isLeaf && pogSubGroupBy === "channel" && row.pic && (
+              <div className="text-[10px] text-[#8E94B7] mt-1 truncate">
+                {row.pic}
+              </div>
+            )}
             {!row.isLeaf && getStatsForPic(row.name) && (
               <div className="flex gap-1.5 mt-1 ml-6 text-[8.5px] uppercase tracking-wide font-bold text-[#8E94B7] flex-wrap">
                 <span className="bg-[#f4f2ff] px-2 py-0.5 rounded-full border border-[#edecff] flex gap-1">
@@ -10238,7 +10494,7 @@ const Dashboard = ({
                                 Exp Date
                               </p>
                               <p className="text-[10px] font-bold text-red-700">
-                                {lotIntel.expDate}
+                                {(!lotIntel.expDate || lotIntel.expDate === "N/A" || lotIntel.expDate === "-") ? extractExpFromLot(lotNo) : lotIntel.expDate}
                               </p>
                             </div>
                           </div>
@@ -10408,7 +10664,9 @@ const Dashboard = ({
 
               <DetailItemSection
                 items={workingData.filter(
-                  (item) => item.kiosk === selectedKiosk,
+                  (item) =>
+                    cleanForMatch(item.kiosk) === cleanForMatch(selectedKiosk) ||
+                    matchNames(item.kiosk, selectedKiosk),
                 )}
                 onEdit={(item) => setEditModal({ isOpen: true, item })}
                 onDelete={(item) => setDeleteModal({ isOpen: true, item })}
@@ -11027,6 +11285,7 @@ const Dashboard = ({
                           <option value="area">Area</option>
                           <option value="category">Category</option>
                           <option value="crops">Crops</option>
+                          <option value="area_crops">Area & Crops</option>
                         </select>
                         <span className="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-primary text-base pointer-events-none">
                           expand_more
@@ -11049,6 +11308,7 @@ const Dashboard = ({
                           <option value="area">Area</option>
                           <option value="category">Category</option>
                           <option value="crops">Crops</option>
+                          <option value="area_crops">Area & Crops</option>
                         </select>
                         <span className="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-primary text-base pointer-events-none">
                           expand_more
@@ -11185,6 +11445,11 @@ const Dashboard = ({
                                                 </span>
                                               )}
                                           </span>
+                                          {summarySubGroupBy === "channel" && child.pic && (
+                                            <div className="text-[10px] text-[#8E94B7] mt-1 truncate">
+                                              {child.pic}
+                                            </div>
+                                          )}
                                         </div>
                                         <span
                                           className={`font-bold text-[11.5px] shrink-0 ${isChildZeroTeam ? "text-red-600" : "text-[#181a2c]"}`}
@@ -11301,6 +11566,7 @@ const Dashboard = ({
                           <option value="area">Area</option>
                           <option value="category">Category</option>
                           <option value="crops">Crops</option>
+                          <option value="area_crops">Area & Crops</option>
                         </select>
                         <span className="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-primary text-base pointer-events-none">
                           expand_more
@@ -11323,6 +11589,7 @@ const Dashboard = ({
                           <option value="area">Area</option>
                           <option value="category">Category</option>
                           <option value="crops">Crops</option>
+                          <option value="area_crops">Area & Crops</option>
                         </select>
                         <span className="material-symbols-outlined absolute right-3 top-1/2 -translate-y-1/2 text-primary text-base pointer-events-none">
                           expand_more
@@ -11486,6 +11753,11 @@ const Dashboard = ({
                                                   </span>
                                                 )}
                                             </span>
+                                            {pogSubGroupBy === "channel" && child.pic && (
+                                              <div className="text-[10px] text-[#8E94B7] mt-1 truncate">
+                                                {child.pic}
+                                              </div>
+                                            )}
                                           </div>
                                           <span
                                             className={`font-bold text-[11.5px] shrink-0 ${isChildZeroTeam ? "text-red-600" : "text-primary"}`}
@@ -12101,10 +12373,10 @@ const Dashboard = ({
                   if (!isValidVal(shippingDate) && matchedDr.drDate) {
                     shippingDate = matchedDr.drDate;
                   }
-                  if (!isValidVal(expDate) && matchedDr.expired) {
-                    expDate = matchedDr.expired;
-                  }
                 }
+              }
+              if (!isValidVal(expDate)) {
+                expDate = extractExpFromLot(lot);
               }
 
               // Determine monthly quantites for this item
@@ -12591,7 +12863,7 @@ const Dashboard = ({
                                                 Exp Date
                                               </p>
                                               <p className="text-xs font-black text-rose-700 mt-0.5">
-                                                {item.expDate || "N/A"}
+                                                {(!item.expDate || item.expDate === "N/A" || item.expDate === "-") ? extractExpFromLot(item.lot) : item.expDate}
                                               </p>
                                             </div>
                                           </div>

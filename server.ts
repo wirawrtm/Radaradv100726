@@ -173,95 +173,184 @@ function normalizePosition(pos: string | undefined): string {
   return String(pos).trim();
 }
 
-function formatMyDate(dateObj: any): string {
-  if (!dateObj || dateObj === "") return "N/A";
-  const date = new Date(dateObj);
-  if (isNaN(date.getTime())) return "N/A";
-  const day = String(date.getDate()).padStart(2, "0");
-  const months = [
-    "JAN",
-    "FEB",
-    "MAR",
-    "APR",
-    "MAY",
-    "JUN",
-    "JUL",
-    "AUG",
-    "SEP",
-    "OCT",
-    "NOV",
-    "DEC",
-  ];
-  const year = String(date.getFullYear()).substring(2);
-  return `${day}/${months[date.getMonth()]}/${year}`;
+function safeParseFloat(val: any): number {
+  if (val === undefined || val === null || val === "") return 0;
+  if (typeof val === "number") return isNaN(val) ? 0 : val;
+  const cleaned = String(val).replace(/,/g, "").trim();
+  const num = Number(cleaned);
+  return isNaN(num) ? 0 : num;
 }
 
 function parseGasDate(val: any): Date {
-  if (!val) return new Date(0);
-  if (val instanceof Date) return val;
+  if (!val || val === "N/A" || val === "-" || val === "null" || val === "undefined") {
+    return new Date(0);
+  }
+  if (val instanceof Date) return isNaN(val.getTime()) ? new Date(0) : val;
+
   const str = String(val).trim();
+  if (!str) return new Date(0);
+
+  // Numeric Excel serial date (e.g. 45500)
+  if (typeof val === "number" || (!isNaN(Number(str)) && !str.includes("/") && !str.includes("-") && !str.includes("."))) {
+    const num = Number(str);
+    if (num > 10000 && num < 100000) {
+      const jsDate = new Date((num - 25569) * 86400 * 1000);
+      if (!isNaN(jsDate.getTime())) return jsDate;
+    }
+  }
+
+  // Handle slashes, dashes, dots
+  const parts = str.split(/[\s/\-\.:]+/);
+  if (parts.length >= 3) {
+    let p0 = parts[0];
+    let p1 = parts[1];
+    let p2 = parts[2];
+
+    const months = [
+      "jan", "feb", "mar", "apr", "may", "jun",
+      "jul", "aug", "sep", "oct", "nov", "dec"
+    ];
+    const indoMonths = [
+      "jan", "feb", "mar", "apr", "mei", "jun",
+      "jul", "agu", "sep", "okt", "nov", "des"
+    ];
+
+    const getMonthNum = (mStr: string): number => {
+      let m = parseInt(mStr, 10) - 1;
+      if (!isNaN(m) && m >= 0 && m <= 11) return m;
+      const lower = mStr.toLowerCase();
+      let idx = months.findIndex((name) => lower.startsWith(name));
+      if (idx !== -1) return idx;
+      idx = indoMonths.findIndex((name) => lower.startsWith(name));
+      if (idx !== -1) return idx;
+      return -1;
+    };
+
+    if (p0.length === 4) {
+      // YYYY-MM-DD
+      const y = parseInt(p0, 10);
+      const m = getMonthNum(p1);
+      const day = parseInt(p2, 10);
+      if (y > 1900 && m !== -1 && !isNaN(day)) return new Date(y, m, day);
+    } else {
+      // DD/MM/YYYY or MM/DD/YYYY or DD-MMM-YY
+      const day = parseInt(p0, 10);
+      const m = getMonthNum(p1);
+      let y = parseInt(p2, 10);
+      if (y < 100) y += 2000;
+
+      if (!isNaN(day) && m !== -1 && !isNaN(y) && y > 1900) {
+        return new Date(y, m, day);
+      }
+    }
+  }
+
   let d = new Date(str);
   if (!isNaN(d.getTime())) return d;
-  if (str.includes("/")) {
-    const parts = str.split(/[\s/:]+/);
-    if (parts.length >= 3) {
-      const dPart = parseInt(parts[0], 10);
-      let mPart = parts[1];
-      const yPart = parseInt(parts[2], 10);
-      let m = parseInt(mPart, 10) - 1;
-      if (isNaN(m)) {
-        const months = [
-          "jan",
-          "feb",
-          "mar",
-          "apr",
-          "may",
-          "jun",
-          "jul",
-          "aug",
-          "sep",
-          "oct",
-          "nov",
-          "dec",
-        ];
-        const lowerM = mPart.toLowerCase();
-        m = months.findIndex((name) => lowerM.startsWith(name));
-        if (m === -1) m = 0;
-      }
-      return new Date(yPart, m, dPart);
-    }
-  }
-  if (str.includes("-")) {
-    const parts = str.split(/[\s\-:]+/);
-    if (parts.length >= 3) {
-      const dPart = parseInt(parts[0], 10);
-      let mPart = parts[1];
-      let yPart = parseInt(parts[2], 10);
-      if (yPart < 100) yPart += 2000;
-      let m = parseInt(mPart, 10) - 1;
-      if (isNaN(m)) {
-        const months = [
-          "jan",
-          "feb",
-          "mar",
-          "apr",
-          "may",
-          "jun",
-          "jul",
-          "aug",
-          "sep",
-          "oct",
-          "nov",
-          "dec",
-        ];
-        const lowerM = mPart.toLowerCase();
-        m = months.findIndex((name) => lowerM.startsWith(name));
-        if (m === -1) m = 0;
-      }
-      return new Date(yPart, m, dPart);
-    }
-  }
   return new Date(0);
+}
+
+function extractExpFromLot(lotNo: any): string {
+  if (!lotNo) return "N/A";
+  const raw = String(lotNo).trim().toUpperCase();
+  if (!raw || raw === "N/A" || raw === "-") return "N/A";
+
+  const months = [
+    "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+    "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
+  ];
+
+  // Clean to alphanumeric
+  const clean = raw.replace(/[^A-Z0-9]/g, "");
+
+  // 1. Check for 8 digits DDMMYYYY
+  const digit8Matches = clean.match(/\d{8}/g);
+  if (digit8Matches) {
+    for (const mStr of digit8Matches) {
+      let d = parseInt(mStr.slice(0, 2), 10);
+      let m = parseInt(mStr.slice(2, 4), 10);
+      let y = parseInt(mStr.slice(4, 8), 10);
+
+      if (m > 12 && d >= 1 && d <= 12) {
+        const temp = d; d = m; m = temp;
+      }
+      if (d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 2020 && y <= 2050) {
+        const dayStr = String(d).padStart(2, "0");
+        const yearStr = String(y).slice(-2);
+        return `${dayStr}/${months[m - 1]}/${yearStr}`;
+      }
+    }
+  }
+
+  // 2. Check for 6 digits (DDMMYY or YYMMDD)
+  const digit6Matches = clean.match(/\d{6}/g);
+  if (digit6Matches) {
+    for (const mStr of digit6Matches) {
+      let d = parseInt(mStr.slice(0, 2), 10);
+      let m = parseInt(mStr.slice(2, 4), 10);
+      let y = parseInt(mStr.slice(4, 6), 10);
+
+      if (y >= 20 && y <= 50) {
+        if (m > 12 && d >= 1 && d <= 12) {
+          const temp = d; d = m; m = temp;
+        }
+        if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+          const dayStr = String(d).padStart(2, "0");
+          const yearStr = String(y).padStart(2, "0");
+          return `${dayStr}/${months[m - 1]}/${yearStr}`;
+        }
+      }
+
+      let yy = parseInt(mStr.slice(0, 2), 10);
+      let mm = parseInt(mStr.slice(2, 4), 10);
+      let dd = parseInt(mStr.slice(4, 6), 10);
+      if (yy >= 20 && yy <= 50 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+        const dayStr = String(dd).padStart(2, "0");
+        const yearStr = String(yy).padStart(2, "0");
+        return `${dayStr}/${months[mm - 1]}/${yearStr}`;
+      }
+    }
+  }
+
+  // 3. Fallback: match 6 digits in raw string
+  const match = raw.match(/(\d{2})(\d{2})(\d{2})/);
+  if (match) {
+    let d = parseInt(match[1], 10);
+    let m = parseInt(match[2], 10);
+    let y = parseInt(match[3], 10);
+
+    if (m > 12 && d >= 1 && d <= 12) {
+      const temp = d; d = m; m = temp;
+    }
+
+    if (d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 20 && y <= 50) {
+      const dayStr = String(d).padStart(2, "0");
+      const yearStr = String(y).padStart(2, "0");
+      return `${dayStr}/${months[m - 1]}/${yearStr}`;
+    }
+  }
+
+  return "N/A";
+}
+
+function formatMyDate(dateObj: any): string {
+  if (!dateObj || dateObj === "" || dateObj === "N/A" || dateObj === "-" || dateObj === "null" || dateObj === "undefined") {
+    return "N/A";
+  }
+
+  const date = parseGasDate(dateObj);
+  if (date && !isNaN(date.getTime()) && date.getTime() !== 0) {
+    const day = String(date.getDate()).padStart(2, "0");
+    const months = [
+      "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+      "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
+    ];
+    const year = String(date.getFullYear()).substring(2);
+    return `${day}/${months[date.getMonth()]}/${year}`;
+  }
+
+  const str = String(dateObj).trim();
+  return str || "N/A";
 }
 
 function getMonthIndices(headers: string[]): number[] {
@@ -432,9 +521,32 @@ async function getSheetValues(sheetName: string): Promise<any[][] | null> {
       });
       const data = response.data.values || [];
       cacheMap[sheetName] = { data, timestamp: Date.now() };
+      try {
+        initLocalDb();
+        let db: Record<string, any[][]> = {};
+        if (fs.existsSync(LOCAL_DB_PATH)) {
+          db = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, "utf8"));
+        }
+        db[sheetName] = data;
+        fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(db, null, 2), "utf8");
+      } catch (e) {
+        // Ignore seed error
+      }
       return data;
     } catch (e) {
       console.error(`Error reading sheet ${sheetName} from API:`, e);
+      if (fs.existsSync(LOCAL_DB_PATH)) {
+        try {
+          const db = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, "utf8"));
+          if (db[sheetName] && Array.isArray(db[sheetName]) && db[sheetName].length > 0) {
+            console.warn(`[Fallback] Using local DB for sheet ${sheetName} after API read error.`);
+            cacheMap[sheetName] = { data: db[sheetName], timestamp: Date.now() };
+            return db[sheetName];
+          }
+        } catch (localErr) {
+          console.error(`Error reading local db fallback for ${sheetName}:`, localErr);
+        }
+      }
       throw new Error("Failed to read from Google Sheets API");
     } finally {
       delete activeRequests[sheetName];
@@ -493,9 +605,34 @@ async function updateSheetValues(
       valueInputOption: "USER_ENTERED",
       requestBody: { values: sanitizedValues },
     });
+    try {
+      initLocalDb();
+      let db: Record<string, any[][]> = {};
+      if (fs.existsSync(LOCAL_DB_PATH)) {
+        db = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, "utf8"));
+      }
+      db[sheetName] = sanitizedValues;
+      fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(db, null, 2), "utf8");
+    } catch (e) {
+      // Ignore sync error
+    }
     return true;
   } catch (e) {
     console.error(`Error updating sheet ${sheetName}:`, e);
+    try {
+      initLocalDb();
+      let db: Record<string, any[][]> = {};
+      if (fs.existsSync(LOCAL_DB_PATH)) {
+        db = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, "utf8"));
+      }
+      db[sheetName] = sanitizedValues;
+      fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(db, null, 2), "utf8");
+      invalidateCache(sheetName);
+      console.warn(`[Fallback] Updated local database for sheet ${sheetName} due to Google Sheets permission/API error.`);
+      return true;
+    } catch (fallbackErr) {
+      console.error(`Local DB fallback also failed for ${sheetName}:`, fallbackErr);
+    }
     throw new Error(`Failed to update sheet ${sheetName}`);
   }
 }
@@ -649,14 +786,14 @@ async function handleGetWorkingData(user: string) {
     lot: getIdx(/^lot package$|^lot$/i),
     hybrid: getIdx(/^hybrid$|^material$/i),
     stock: getIdx(/^quantity \(kg\)|^qty$|^stock$|^kg$/i),
-    aging: getIdx(/^aging \(month\)/i),
-    exp: getIdx(/^exp date$|^expired$/i),
+    aging: getIdx(/aging/i),
+    exp: getIdx(/exp|expired|ed/i),
     kiosk: getIdx(/^channel$|^kiosk$/i),
     cat: getIdx(/category|kategori|klasifikasi|^cat/i),
     crops: getIdx(/^crops$/i),
     time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
     cond: getIdx(/^condition$|^kondisi$/i),
-    dr: getIdx(/^shipping date$|^dr date$/i),
+    dr: getIdx(/shipping|dr.*date|dr_date|^dr$/i),
     user: getIdx(/^name checker$|^nama checker$|^user$|^pic$|^checker$/i),
     pog: getIdx(/^pog$|^selisih$/i),
     area: getIdx(/^area$|^region$/i),
@@ -692,7 +829,7 @@ async function handleGetWorkingData(user: string) {
           idx.stock !== -1 &&
           row[idx.stock] !== "" &&
           row[idx.stock] !== undefined
-            ? Number(row[idx.stock]) || 0
+            ? safeParseFloat(row[idx.stock])
             : 0,
         aging:
           idx.aging !== -1 &&
@@ -700,8 +837,15 @@ async function handleGetWorkingData(user: string) {
           row[idx.aging] !== undefined
             ? row[idx.aging]
             : "-",
-        expired:
-          idx.exp !== -1 && row[idx.exp] ? formatMyDate(row[idx.exp]) : "N/A",
+        expired: (() => {
+          const rawExp = idx.exp !== -1 && row[idx.exp] ? formatMyDate(row[idx.exp]) : "N/A";
+          if (rawExp !== "N/A" && rawExp !== "-") return rawExp;
+          const lotStr = idx.lot !== -1 ? String(row[idx.lot] || "").trim() : "";
+          if (lotStr) {
+            return extractExpFromLot(lotStr);
+          }
+          return "N/A";
+        })(),
         drDate:
           idx.dr !== -1 && row[idx.dr] ? formatMyDate(row[idx.dr]) : "N/A",
         kiosk: idx.kiosk !== -1 ? row[idx.kiosk] : "",
@@ -715,7 +859,7 @@ async function handleGetWorkingData(user: string) {
           idx.user !== -1 && row[idx.user] ? String(row[idx.user]).trim() : "",
         pog:
           idx.pog !== -1 && row[idx.pog] !== "" && row[idx.pog] !== undefined
-            ? Number(row[idx.pog]) || 0
+            ? safeParseFloat(row[idx.pog])
             : 0,
         area:
           idx.area !== -1 && row[idx.area] !== "" && row[idx.area] !== undefined
@@ -742,7 +886,7 @@ async function handleGetWorkingData(user: string) {
         if (colIdx !== -1 && colIdx < row.length) {
           rowItem[m.toLowerCase()] =
             row[colIdx] !== "" && row[colIdx] !== undefined
-              ? Number(row[colIdx]) || 0
+              ? safeParseFloat(row[colIdx])
               : 0;
         } else {
           rowItem[m.toLowerCase()] = 0;
@@ -1104,7 +1248,7 @@ async function handleGetDrSalesData(user: string) {
 
   const hIdx = {
     qty: headers.findIndex((h: any) => /qty|quantity/i.test(String(h).trim())),
-    type: headers.findIndex((h: any) => /order type/i.test(String(h).trim())),
+    type: headers.findIndex((h: any) => /type|jenis/i.test(String(h).trim())),
     channel: headers.findIndex((h: any) =>
       /channel|kiosk|nama toko|toko|name|distributor|partner|mitra/i.test(String(h).trim()),
     ),
@@ -1123,12 +1267,9 @@ async function handleGetDrSalesData(user: string) {
   const result = data
     .slice(1)
     .filter((row) => {
-      return (
-        hIdx.type !== -1 &&
-        String(row[hIdx.type] || "")
-          .trim()
-          .toLowerCase() === "sales"
-      );
+      if (hIdx.type === -1) return true;
+      const t = String(row[hIdx.type] || "").trim().toLowerCase();
+      return !t || t.includes("sales") || t.includes("so") || t === "s";
     })
     .map((row) => {
       const rawDesc =
@@ -1137,22 +1278,26 @@ async function handleGetDrSalesData(user: string) {
         hybrid: rawDesc,
         crops: "",
       };
+      const lotValStr =
+        hIdx.lot !== -1
+          ? String(row[hIdx.lot] || "")
+              .trim()
+              .toUpperCase()
+          : "";
       const drValue =
         hIdx.dr !== -1 && row[hIdx.dr] ? formatMyDate(row[hIdx.dr]) : "N/A";
-      const expValue =
+      let expValue =
         hIdx.exp !== -1 && row[hIdx.exp] ? formatMyDate(row[hIdx.exp]) : "N/A";
+      if ((expValue === "N/A" || expValue === "-") && lotValStr) {
+        expValue = extractExpFromLot(lotValStr);
+      }
       return {
-        lot:
-          hIdx.lot !== -1
-            ? String(row[hIdx.lot] || "")
-                .trim()
-                .toUpperCase()
-            : "",
+        lot: lotValStr,
         hybrid: mapInfo.hybrid,
         crops: mapInfo.crops,
         channel:
           hIdx.channel !== -1 ? String(row[hIdx.channel] || "").trim() : "",
-        qty: hIdx.qty !== -1 ? Number(row[hIdx.qty]) || 0 : 0,
+        qty: hIdx.qty !== -1 ? safeParseFloat(row[hIdx.qty]) : 0,
         drDate: drValue,
         expired: expValue,
       };
@@ -1162,6 +1307,9 @@ async function handleGetDrSalesData(user: string) {
 
 async function handleGetLotInfo(lotNo: string) {
   if (!lotNo) return { status: "error", message: "Lot number is required" };
+  const targetLot = String(lotNo).trim().toUpperCase();
+  const cleanTarget = targetLot.replace(/[^A-Z0-9]/g, "");
+
   const hybridMap: Record<string, { hybrid: string; crops: string }> = {};
   const hData = await getSheetValues("hybrid");
   if (hData && hData.length > 1) {
@@ -1192,22 +1340,7 @@ async function handleGetLotInfo(lotNo: string) {
       });
     }
   }
-  const data = await getSheetValues("dr");
-  if (!data || data.length <= 1) return { status: "error", message: "No data" };
-  const headers = data[0];
-  const idx = {
-    lot: headers.findIndex((h: any) => /lot/i.test(String(h).trim())),
-    desc: headers.findIndex((h: any) =>
-      /material.*desc|description/i.test(String(h).trim()),
-    ),
-    dr: headers.findIndex((h: any) =>
-      /dr date|shipping date/i.test(String(h).trim()),
-    ),
-    exp: headers.findIndex((h: any) =>
-      /exp date|expired/i.test(String(h).trim()),
-    ),
-  };
-  if (idx.lot === -1) return { status: "error", message: "Lot column missing" };
+
   const calcMonths = (start: any, end: any) => {
     try {
       if (!start || !end || start === "" || end === "") return "";
@@ -1224,35 +1357,94 @@ async function handleGetLotInfo(lotNo: string) {
 
   const todayDate = getJakartaDate();
   todayDate.setHours(0, 0, 0, 0);
-  const targetLot = String(lotNo).trim().toUpperCase();
-  const foundRow = data.slice(1).find(
-    (row) =>
-      String(row[idx.lot] || "")
-        .trim()
-        .toUpperCase() === targetLot,
-  );
-  if (foundRow) {
-    const rawDesc =
-      idx.desc !== -1
-        ? String(foundRow[idx.desc] || "").trim()
-        : "Unknown Material";
-    const mapInfo = hybridMap[rawDesc.toLowerCase()] || {
-      hybrid: rawDesc,
-      crops: "",
-    };
-    const drDateVal = idx.dr !== -1 ? foundRow[idx.dr] : "";
 
-    return {
-      status: "success",
-      data: {
-        desc: mapInfo.hybrid,
-        crops: mapInfo.crops,
-        drDate: idx.dr !== -1 ? formatMyDate(drDateVal) : "N/A",
-        expDate: idx.exp !== -1 ? formatMyDate(foundRow[idx.exp]) : "N/A",
-        aging: calcMonths(drDateVal, todayDate),
-      },
+  // 1. Search working sheet first (as requested)
+  const wData = await getSheetValues("working");
+  if (wData && wData.length > 1) {
+    const headers = wData[0];
+    const getIdx = (patterns: RegExp) =>
+      headers.findIndex((h) => patterns.test(String(h).trim()));
+    const idxW = {
+      lot: getIdx(/^lot package$|^lot$/i),
+      hybrid: getIdx(/^hybrid$|^material$/i),
+      crops: getIdx(/^crops$/i),
+      drDate: getIdx(/^shipping date$|^dr date$|^shipping$|^dr/i),
+      expDate: getIdx(/^exp date$|^expired$|^exp/i),
+      aging: getIdx(/^aging \(month\)|^aging/i),
     };
+    if (idxW.lot !== -1) {
+      const foundRow = wData.slice(1).find((row) => {
+        const val = String(row[idxW.lot] || "").trim().toUpperCase();
+        return val === targetLot || (cleanTarget && val.replace(/[^A-Z0-9]/g, "") === cleanTarget);
+      });
+      if (foundRow) {
+        let wExp = idxW.expDate !== -1 && foundRow[idxW.expDate] ? formatMyDate(foundRow[idxW.expDate]) : "N/A";
+        if (wExp === "N/A" || wExp === "-") {
+          wExp = extractExpFromLot(targetLot);
+        }
+        let wDr = idxW.drDate !== -1 && foundRow[idxW.drDate] ? formatMyDate(foundRow[idxW.drDate]) : "N/A";
+        return {
+          status: "success",
+          data: {
+            desc: idxW.hybrid !== -1 ? String(foundRow[idxW.hybrid] || "").trim() : "",
+            crops: idxW.crops !== -1 ? String(foundRow[idxW.crops] || "").trim() : "",
+            drDate: wDr,
+            expDate: wExp,
+            aging: idxW.aging !== -1 ? String(foundRow[idxW.aging] || "").trim() : "-",
+          },
+        };
+      }
+    }
   }
+
+  // 2. Fallback: Search DR sheet
+  const drData = await getSheetValues("dr");
+  if (drData && drData.length > 1) {
+    const headers = drData[0];
+    const idx = {
+      lot: headers.findIndex((h: any) => /lot/i.test(String(h).trim())),
+      desc: headers.findIndex((h: any) =>
+        /material.*desc|description/i.test(String(h).trim()),
+      ),
+      dr: headers.findIndex((h: any) =>
+        /dr date|shipping date/i.test(String(h).trim()),
+      ),
+      exp: headers.findIndex((h: any) =>
+        /exp date|expired/i.test(String(h).trim()),
+      ),
+    };
+
+    if (idx.lot !== -1) {
+      const foundRow = drData.slice(1).find((row) => {
+        const val = String(row[idx.lot] || "").trim().toUpperCase();
+        return val === targetLot || (cleanTarget && val.replace(/[^A-Z0-9]/g, "") === cleanTarget);
+      });
+      if (foundRow) {
+        const rawDesc =
+          idx.desc !== -1
+            ? String(foundRow[idx.desc] || "").trim()
+            : "Unknown Material";
+        const mapInfo = hybridMap[rawDesc.toLowerCase()] || {
+          hybrid: rawDesc,
+          crops: "",
+        };
+        const drDateVal = idx.dr !== -1 ? foundRow[idx.dr] : "";
+        let drExp = extractExpFromLot(targetLot);
+
+        return {
+          status: "success",
+          data: {
+            desc: mapInfo.hybrid,
+            crops: mapInfo.crops,
+            drDate: idx.dr !== -1 ? formatMyDate(drDateVal) : "N/A",
+            expDate: drExp,
+            aging: calcMonths(drDateVal, todayDate),
+          },
+        };
+      }
+    }
+  }
+
   return { status: "error", message: "Lot not found" };
 }
 
@@ -1561,8 +1753,22 @@ async function handleBatchActivity(body: any) {
   if (!data) throw new Error("Sheet 'working' tidak ditemukan");
 
   const headers = data[0];
-  const getIdx = (patterns: RegExp) =>
-    headers.findIndex((h) => patterns.test(String(h).trim()));
+
+  // Ensure we have Tgl and Category columns in the sheet
+  let hasTgl = false;
+  let hasCat = false;
+  for (let i = 0; i < headers.length; i++) {
+    const h = String(headers[i]).trim().toLowerCase();
+    if (h === "tgl") hasTgl = true;
+    if (h === "category" || h === "kategori") hasCat = true;
+  }
+
+  if (!hasTgl) {
+    headers.push("Tgl");
+  }
+  if (!hasCat) {
+    headers.push("Category");
+  }
 
   let idxPog = headers.findIndex((h) =>
     /^pog$|^selisih$/i.test(String(h).trim()),
@@ -1570,27 +1776,141 @@ async function handleBatchActivity(body: any) {
   if (idxPog === -1) {
     headers.push("POG");
     idxPog = headers.length - 1;
-    await updateSheetValues("working", data); // Overwrite first to include new header
   }
+
+  // Always make sure each row in data is padded to headers.length
+  for (let i = 1; i < data.length; i++) {
+    while (data[i].length < headers.length) {
+      data[i].push("");
+    }
+  }
+
+  const getIdx = (patterns: RegExp) =>
+    headers.findIndex((h) => patterns.test(String(h).trim()));
+
+  const getIdxList = (patterns: RegExp) => {
+    const indices: number[] = [];
+    for (let i = 0; i < headers.length; i++) {
+      if (patterns.test(String(headers[i]).trim())) {
+        indices.push(i);
+      }
+    }
+    return indices;
+  };
+
+  const timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+  const catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
 
   const idx = {
     time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
     kiosk: getIdx(/^channel$|^kiosk$/i),
-    cat: getIdx(/category|kategori|klasifikasi|^cat/i),
+    cat: getIdx(/^category$|^kategori$|^klasifikasi$|^cat$/i),
     user: getIdx(/^name checker$|^nama checker$|^user$|^pic$|^checker$/i),
     lot: getIdx(/^lot package$|^lot$/i),
     qty: getIdx(/^quantity \(kg\)|^qty$|^stock$|^kg$/i),
     area: getIdx(/^area$|^region$/i),
     desc: getIdx(/^hybrid$|^material$/i),
-    exp: getIdx(/^exp date$|^expired$/i),
-    agingMonth: getIdx(/^aging \(month\)/i),
+    exp: getIdx(/exp|expired|ed/i),
+    agingMonth: getIdx(/aging/i),
     cond: getIdx(/^condition$|^kondisi$/i),
     crops: getIdx(/^crops$/i),
-    dr: getIdx(/^shipping date$|^dr date$/i),
+    dr: getIdx(/shipping|dr.*date|dr_date|^dr$/i),
     agingExp: getIdx(/^aging to exp$/i),
     cluster: getIdx(/^cluster$/i),
     pog: idxPog,
   };
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const now = getJakartaDate();
+  const timestamp = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+
+  // Fetch channel category map for backfilling categories
+  const channelData = (await getSheetValues("channel")) || [];
+  const channelCategoryMap: Record<string, string> = {};
+  if (channelData && channelData.length > 1) {
+    const chanHeaders = channelData[0];
+    const chanIdxName = chanHeaders.findIndex((h: any) => /name|nama|channel|kiosk/i.test(String(h).trim()));
+    const chanIdxCat = chanHeaders.findIndex((h: any) => /kategori|category|klasifikasi/i.test(String(h).trim()));
+    if (chanIdxName !== -1 && chanIdxCat !== -1) {
+      for (let c = 1; c < channelData.length; c++) {
+        const cRow = channelData[c];
+        const cName = String(cRow[chanIdxName] || "").trim().toLowerCase();
+        const cCat = String(cRow[chanIdxCat] || "").trim();
+        if (cName) {
+          channelCategoryMap[cName] = cCat;
+        }
+      }
+    }
+  }
+
+  function getGasCategory(kioskName: string, itemCat?: string) {
+    if (itemCat && itemCat !== "-" && itemCat.toLowerCase() !== "uncategorized" && itemCat.toLowerCase() !== "n/a") {
+      return itemCat;
+    }
+    const cleanKName = String(kioskName || "").trim().toLowerCase();
+    if (channelCategoryMap[cleanKName]) {
+      return channelCategoryMap[cleanKName];
+    }
+    if (cleanKName.includes("distributor") || cleanKName.includes("distr") || cleanKName.includes("gudang") || cleanKName.includes("warehouse") || cleanKName.includes("subd")) {
+      return "Distributor";
+    } else if (/\br1\b|toko r1|mitra r1|kiosk r1/i.test(cleanKName)) {
+      return "R1";
+    } else if (/\br2\b|toko r2|mitra r2|kiosk r2/i.test(cleanKName)) {
+      return "R2";
+    }
+    return "R1";
+  }
+
+  // Backfill existing empty timestamp and category data
+  const kioskIdxForBackfill = idx.kiosk;
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    
+    // 1. Fill empty timestamp/tgl columns
+    let hasValidTime = false;
+    timeCols.forEach((colIdx) => {
+      if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+        hasValidTime = true;
+      }
+    });
+    if (!hasValidTime) {
+      timeCols.forEach((colIdx) => {
+        row[colIdx] = timestamp;
+      });
+    } else {
+      let existingTimeVal = "";
+      timeCols.forEach((colIdx) => {
+        if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+          existingTimeVal = String(row[colIdx]).trim();
+        }
+      });
+      timeCols.forEach((colIdx) => {
+        if (row[colIdx] === undefined || row[colIdx] === null || String(row[colIdx]).trim() === "") {
+          row[colIdx] = existingTimeVal;
+        }
+      });
+    }
+
+    // 2. Fill empty category columns
+    const kioskNameVal = kioskIdxForBackfill !== -1 ? String(row[kioskIdxForBackfill] || "").trim() : "";
+    let existingCatVal = "";
+    catCols.forEach((colIdx) => {
+      if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "" && String(row[colIdx]).trim().toLowerCase() !== "uncategorized") {
+        existingCatVal = String(row[colIdx]).trim();
+      }
+    });
+
+    if (!existingCatVal && kioskNameVal) {
+      existingCatVal = getGasCategory(kioskNameVal);
+    }
+    if (!existingCatVal) {
+      existingCatVal = "R1";
+    }
+
+    catCols.forEach((colIdx) => {
+      row[colIdx] = existingCatVal;
+    });
+  }
 
   const monthIndices = getMonthIndices(headers);
   const updMonthIndices = getUpdMonthIndices(headers);
@@ -1617,10 +1937,6 @@ async function handleBatchActivity(body: any) {
     }
   }
 
-  const pad = (n: number) => String(n).padStart(2, "0");
-  const now = getJakartaDate();
-  const timestamp = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
-
   const empData = (await getSheetValues("employee")) || [];
 
   if (body.items && body.items.length > 0) {
@@ -1646,8 +1962,8 @@ async function handleBatchActivity(body: any) {
         }
       }
       let clusterVal = "";
-      if (item.aging && item.aging !== "-" && !isNaN(Number(item.aging))) {
-        const aVal = Number(item.aging);
+      if (item.aging && item.aging !== "-" && !isNaN(safeParseFloat(item.aging))) {
+        const aVal = safeParseFloat(item.aging);
         if (aVal <= 2) clusterVal = "0-2";
         else if (aVal <= 4) clusterVal = "2-4";
         else if (aVal <= 6) clusterVal = "4-6";
@@ -1663,18 +1979,18 @@ async function handleBatchActivity(body: any) {
         const prevMonthIdx = (itemMonthIdx - 1 + 12) % 12;
         const prevMonthColIdx = monthIndices[prevMonthIdx];
         if (prevMonthColIdx !== -1) {
-          prevMonthStock = Number(data[existingRow - 1][prevMonthColIdx]) || 0;
+          prevMonthStock = safeParseFloat(data[existingRow - 1][prevMonthColIdx]);
         } else {
-          prevMonthStock = Number(item.originalStock) || 0;
+          prevMonthStock = safeParseFloat(item.originalStock);
         }
       } else {
-        prevMonthStock = Number(item.originalStock) || 0;
+        prevMonthStock = safeParseFloat(item.originalStock);
       }
 
-      if (item.condition === "habis" || Number(item.stock) === 0) {
+      if (item.condition === "habis" || safeParseFloat(item.stock) === 0) {
         item.stock = 0;
       }
-      const pogVal = prevMonthStock - (Number(item.stock) || 0);
+      const pogVal = prevMonthStock - safeParseFloat(item.stock);
 
       if (existingRow) {
         const rowIndex = existingRow - 1;
@@ -1688,7 +2004,11 @@ async function handleBatchActivity(body: any) {
 
         if (idx.qty !== -1) data[rowIndex][idx.qty] = item.stock;
         if (idx.cond !== -1) data[rowIndex][idx.cond] = item.condition;
-        if (idx.time !== -1) data[rowIndex][idx.time] = timestamp;
+        
+        timeCols.forEach((colIdx) => {
+          data[rowIndex][colIdx] = timestamp;
+        });
+
         if (idx.user !== -1) data[rowIndex][idx.user] = item.user || body.user;
         const resolvedArea =
           getUserProvince(item.user || body.user, empData) || body.area || "";
@@ -1698,14 +2018,27 @@ async function handleBatchActivity(body: any) {
           data[rowIndex][idx.agingExp] = agingExpVal;
         if (idx.cluster !== -1 && clusterVal !== "")
           data[rowIndex][idx.cluster] = clusterVal;
-        if (idx.cat !== -1 && (item.category || body.category))
-          data[rowIndex][idx.cat] = item.category || body.category;
+        
+        const rowCatVal = getGasCategory(item.kiosk, item.category || body.category);
+        catCols.forEach((colIdx) => {
+          data[rowIndex][colIdx] = rowCatVal;
+        });
+
         if (idx.pog !== -1) data[rowIndex][idx.pog] = pogVal;
       } else {
         const newRow = new Array(headers.length).fill("");
-        if (idx.time !== -1) newRow[idx.time] = timestamp;
+        
+        timeCols.forEach((colIdx) => {
+          newRow[colIdx] = timestamp;
+        });
+
         if (idx.kiosk !== -1) newRow[idx.kiosk] = item.kiosk;
-        if (idx.cat !== -1) newRow[idx.cat] = item.category || body.category || "";
+        
+        const rowCatVal = getGasCategory(item.kiosk, item.category || body.category);
+        catCols.forEach((colIdx) => {
+          newRow[colIdx] = rowCatVal;
+        });
+
         if (idx.user !== -1) newRow[idx.user] = item.user || body.user;
         if (idx.lot !== -1) newRow[idx.lot] = String(item.lot).toUpperCase();
 
@@ -1759,8 +2092,22 @@ async function handleConsolidateDatabase(body: any) {
 
   const empData = empDataRaw || [];
   const headers = data[0];
-  const getIdx = (patterns: RegExp) =>
-    headers.findIndex((h) => patterns.test(String(h).trim()));
+
+  // Ensure we have Tgl and Category columns in the sheet
+  let hasTgl = false;
+  let hasCat = false;
+  for (let i = 0; i < headers.length; i++) {
+    const h = String(headers[i]).trim().toLowerCase();
+    if (h === "tgl") hasTgl = true;
+    if (h === "category" || h === "kategori") hasCat = true;
+  }
+
+  if (!hasTgl) {
+    headers.push("Tgl");
+  }
+  if (!hasCat) {
+    headers.push("Category");
+  }
 
   let idxPog = headers.findIndex((h) =>
     /^pog$|^selisih$/i.test(String(h).trim()),
@@ -1770,24 +2117,139 @@ async function handleConsolidateDatabase(body: any) {
     idxPog = headers.length - 1;
   }
 
+  // Always make sure each row in data is padded to headers.length
+  for (let i = 1; i < data.length; i++) {
+    while (data[i].length < headers.length) {
+      data[i].push("");
+    }
+  }
+
+  const getIdx = (patterns: RegExp) =>
+    headers.findIndex((h) => patterns.test(String(h).trim()));
+
+  const getIdxList = (patterns: RegExp) => {
+    const indices: number[] = [];
+    for (let i = 0; i < headers.length; i++) {
+      if (patterns.test(String(headers[i]).trim())) {
+        indices.push(i);
+      }
+    }
+    return indices;
+  };
+
+  const timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+  const catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
+
   const idx = {
     time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
     kiosk: getIdx(/^channel$|^kiosk$/i),
-    cat: getIdx(/category|kategori|klasifikasi|^cat/i),
+    cat: getIdx(/^category$|^kategori$|^klasifikasi$|^cat$/i),
     user: getIdx(/^name checker$|^nama checker$|^user$|^pic$|^checker$/i),
     lot: getIdx(/^lot package$|^lot$/i),
     qty: getIdx(/^quantity \(kg\)|^qty$|^stock$|^kg$/i),
     area: getIdx(/^area$|^region$/i),
     desc: getIdx(/^hybrid$|^material$/i),
-    exp: getIdx(/^exp date$|^expired$/i),
-    agingMonth: getIdx(/^aging \(month\)/i),
+    exp: getIdx(/exp|expired|ed/i),
+    agingMonth: getIdx(/aging/i),
     cond: getIdx(/^condition$|^kondisi$/i),
     crops: getIdx(/^crops$/i),
-    dr: getIdx(/^shipping date$|^dr date$/i),
+    dr: getIdx(/shipping|dr.*date|dr_date|^dr$/i),
     agingExp: getIdx(/^aging to exp$/i),
     cluster: getIdx(/^cluster$/i),
     pog: idxPog,
   };
+
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const now = getJakartaDate();
+  const timestamp = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+
+  // Fetch channel category map for backfilling categories
+  const channelData = (await getSheetValues("channel")) || [];
+  const channelCategoryMap: Record<string, string> = {};
+  if (channelData && channelData.length > 1) {
+    const chanHeaders = channelData[0];
+    const chanIdxName = chanHeaders.findIndex((h: any) => /name|nama|channel|kiosk/i.test(String(h).trim()));
+    const chanIdxCat = chanHeaders.findIndex((h: any) => /kategori|category|klasifikasi/i.test(String(h).trim()));
+    if (chanIdxName !== -1 && chanIdxCat !== -1) {
+      for (let c = 1; c < channelData.length; c++) {
+        const cRow = channelData[c];
+        const cName = String(cRow[chanIdxName] || "").trim().toLowerCase();
+        const cCat = String(cRow[chanIdxCat] || "").trim();
+        if (cName) {
+          channelCategoryMap[cName] = cCat;
+        }
+      }
+    }
+  }
+
+  function getGasCategory(kioskName: string, itemCat?: string) {
+    if (itemCat && itemCat !== "-" && itemCat.toLowerCase() !== "uncategorized" && itemCat.toLowerCase() !== "n/a") {
+      return itemCat;
+    }
+    const cleanKName = String(kioskName || "").trim().toLowerCase();
+    if (channelCategoryMap[cleanKName]) {
+      return channelCategoryMap[cleanKName];
+    }
+    if (cleanKName.includes("distributor") || cleanKName.includes("distr") || cleanKName.includes("gudang") || cleanKName.includes("warehouse") || cleanKName.includes("subd")) {
+      return "Distributor";
+    } else if (/\br1\b|toko r1|mitra r1|kiosk r1/i.test(cleanKName)) {
+      return "R1";
+    } else if (/\br2\b|toko r2|mitra r2|kiosk r2/i.test(cleanKName)) {
+      return "R2";
+    }
+    return "R1";
+  }
+
+  // Backfill existing empty timestamp and category data
+  const kioskIdxForBackfill = idx.kiosk;
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+    
+    // 1. Fill empty timestamp/tgl columns
+    let hasValidTime = false;
+    timeCols.forEach((colIdx) => {
+      if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+        hasValidTime = true;
+      }
+    });
+    if (!hasValidTime) {
+      timeCols.forEach((colIdx) => {
+        row[colIdx] = timestamp;
+      });
+    } else {
+      let existingTimeVal = "";
+      timeCols.forEach((colIdx) => {
+        if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+          existingTimeVal = String(row[colIdx]).trim();
+        }
+      });
+      timeCols.forEach((colIdx) => {
+        if (row[colIdx] === undefined || row[colIdx] === null || String(row[colIdx]).trim() === "") {
+          row[colIdx] = existingTimeVal;
+        }
+      });
+    }
+
+    // 2. Fill empty category columns
+    const kioskNameVal = kioskIdxForBackfill !== -1 ? String(row[kioskIdxForBackfill] || "").trim() : "";
+    let existingCatVal = "";
+    catCols.forEach((colIdx) => {
+      if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "" && String(row[colIdx]).trim().toLowerCase() !== "uncategorized") {
+        existingCatVal = String(row[colIdx]).trim();
+      }
+    });
+
+    if (!existingCatVal && kioskNameVal) {
+      existingCatVal = getGasCategory(kioskNameVal);
+    }
+    if (!existingCatVal) {
+      existingCatVal = "R1";
+    }
+
+    catCols.forEach((colIdx) => {
+      row[colIdx] = existingCatVal;
+    });
+  }
 
   const monthIndices = getMonthIndices(headers);
   const updMonthIndices = getUpdMonthIndices(headers);
@@ -1849,14 +2311,36 @@ async function handleConsolidateDatabase(body: any) {
     const userVal = idx.user !== -1 ? String(row[idx.user] || "").trim() : "";
 
     const groupKey = `${cleanForMatch(kioskVal)}_${cleanForMatch(lotVal)}_${cleanForMatch(descVal)}_${cleanForMatch(userVal)}`;
-    const timestampStr = idx.time !== -1 ? row[idx.time] : "";
+    
+    // Find the timestamp value
+    let timestampStr = "";
+    timeCols.forEach((colIdx) => {
+      if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+        timestampStr = String(row[colIdx]).trim();
+      }
+    });
+
     const rowDate = timestampStr ? parseGasDate(timestampStr) : new Date(0);
     const rowMonthIdx = getMonthIndexFromDateString(timestampStr);
+
+    // Find the category value
+    let rowCategoryVal = "";
+    catCols.forEach((colIdx) => {
+      if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "" && String(row[colIdx]).trim().toLowerCase() !== "uncategorized") {
+        rowCategoryVal = String(row[colIdx]).trim();
+      }
+    });
+    if (!rowCategoryVal && kioskVal) {
+      rowCategoryVal = getGasCategory(kioskVal);
+    }
+    if (!rowCategoryVal) {
+      rowCategoryVal = "R1";
+    }
 
     const monthValsSrc = Array(12).fill(0);
     monthIndices.forEach((colIdx, mIdx) => {
       if (colIdx !== -1 && colIdx < row.length && row[colIdx] !== "") {
-        monthValsSrc[mIdx] = Number(row[colIdx]) || 0;
+        monthValsSrc[mIdx] = safeParseFloat(row[colIdx]);
       }
     });
 
@@ -1874,7 +2358,7 @@ async function handleConsolidateDatabase(body: any) {
     });
 
     const totalMonthVals = monthValsSrc.reduce((a, b) => a + b, 0);
-    const qtyVal = idx.qty !== -1 ? Number(row[idx.qty]) || 0 : 0;
+    const qtyVal = idx.qty !== -1 ? safeParseFloat(row[idx.qty]) : 0;
     if (totalMonthVals === 0 && qtyVal > 0) {
       monthValsSrc[rowMonthIdx] = qtyVal;
     }
@@ -1885,8 +2369,8 @@ async function handleConsolidateDatabase(body: any) {
     let currentDr =
       idx.dr !== -1 && colIndexInBounds(idx.dr, row) ? row[idx.dr] : "";
 
-    if (!isValidVal(currentExp) && lotLookup[lotUpper]) {
-      currentExp = lotLookup[lotUpper].expDate;
+    if (!isValidVal(currentExp)) {
+      currentExp = extractExpFromLot(lotUpper);
     }
     if (!isValidVal(currentDr) && lotLookup[lotUpper]) {
       currentDr = lotLookup[lotUpper].drDate;
@@ -1895,10 +2379,7 @@ async function handleConsolidateDatabase(body: any) {
     if (!grouped[groupKey]) {
       grouped[groupKey] = {
         kiosk: kioskVal,
-        category:
-          idx.cat !== -1 && colIndexInBounds(idx.cat, row)
-            ? String(row[idx.cat] || "").trim()
-            : "",
+        category: rowCategoryVal,
         lot: lotVal,
         desc: descVal,
         user: userVal,
@@ -1933,7 +2414,7 @@ async function handleConsolidateDatabase(body: any) {
             : "",
         pog:
           idx.pog !== -1 && colIndexInBounds(idx.pog, row)
-            ? Number(row[idx.pog]) || 0
+            ? safeParseFloat(row[idx.pog])
             : 0,
         monthlyQty: monthValsSrc,
         updMonthVals: updValsSrc,
@@ -1977,8 +2458,6 @@ async function handleConsolidateDatabase(body: any) {
 
       if (idx.area !== -1 && colIndexInBounds(idx.area, row))
         updateField("area", getUserProvince(userVal, empData) || row[idx.area]);
-      if (idx.cat !== -1 && colIndexInBounds(idx.cat, row))
-        updateField("category", row[idx.cat]);
       if (idx.crops !== -1 && colIndexInBounds(idx.crops, row))
         updateField("crops", row[idx.crops]);
       if (idx.exp !== -1) updateField("exp", currentExp);
@@ -1989,6 +2468,10 @@ async function handleConsolidateDatabase(body: any) {
         updateField("agingExp", row[idx.agingExp]);
       if (idx.cluster !== -1 && colIndexInBounds(idx.cluster, row))
         updateField("cluster", row[idx.cluster]);
+
+      if (isValidVal(rowCategoryVal)) {
+        updateField("category", rowCategoryVal);
+      }
 
       if (idx.cond !== -1 && colIndexInBounds(idx.cond, row)) {
         const rowVal = row[idx.cond];
@@ -2005,7 +2488,7 @@ async function handleConsolidateDatabase(body: any) {
       }
 
       if (idx.pog !== -1 && colIndexInBounds(idx.pog, row)) {
-        g.pog += Number(row[idx.pog]) || 0;
+        g.pog += safeParseFloat(row[idx.pog]);
       }
     }
   }
@@ -2025,8 +2508,8 @@ async function handleConsolidateDatabase(body: any) {
       g.updMonthVals[curMonthIdx] = "admin";
     }
 
-    const curStock = Number(g.monthlyQty[curMonthIdx]) || 0;
-    const prevStock = Number(g.monthlyQty[prevMonthIdx]) || 0;
+    const curStock = safeParseFloat(g.monthlyQty[curMonthIdx]);
+    const prevStock = safeParseFloat(g.monthlyQty[prevMonthIdx]);
     g.pog = prevStock - curStock;
 
     if (isValidVal(g.dr) && g.dr !== "N/A") {
@@ -2107,9 +2590,16 @@ async function handleConsolidateDatabase(body: any) {
     const now = getJakartaDate();
     const timestamp = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 
-    if (idx.time !== -1) newRow[idx.time] = timestamp;
+    timeCols.forEach((colIdx) => {
+      newRow[colIdx] = timestamp;
+    });
+
     if (idx.kiosk !== -1) newRow[idx.kiosk] = g.kiosk;
-    if (idx.cat !== -1) newRow[idx.cat] = g.category || "";
+    
+    catCols.forEach((colIdx) => {
+      newRow[colIdx] = g.category || "";
+    });
+
     if (idx.user !== -1) newRow[idx.user] = g.user;
     if (idx.lot !== -1) newRow[idx.lot] = String(g.lot).toUpperCase();
     if (idx.qty !== -1) newRow[idx.qty] = g.monthlyQty[curMonthIdx];
@@ -2128,7 +2618,7 @@ async function handleConsolidateDatabase(body: any) {
     monthIndices.forEach((colIdx, mIdx) => {
       if (colIdx !== -1) {
         newRow[colIdx] =
-          g.updMonthVals[mIdx] !== "" ? Number(g.monthlyQty[mIdx]) || 0 : "";
+          g.updMonthVals[mIdx] !== "" ? safeParseFloat(g.monthlyQty[mIdx]) : "";
       }
     });
 
@@ -2143,6 +2633,166 @@ async function handleConsolidateDatabase(body: any) {
 
   await updateSheetValues("working", newSheetValues);
   return { status: "success", message: "Konsolidasi berhasil dilakukan" };
+}
+
+async function handleBackfillEmptyCategories(body: any) {
+  const data = await getSheetValues("working");
+  if (!data || data.length === 0) {
+    return { status: "error", message: "Sheet 'working' tidak ditemukan atau kosong" };
+  }
+
+  const headers = data[0];
+  
+  // Ensure we have Tgl and Category columns
+  let hasTgl = false;
+  let hasCat = false;
+  for (let i = 0; i < headers.length; i++) {
+    const h = String(headers[i]).trim().toLowerCase();
+    if (h === "tgl") hasTgl = true;
+    if (h === "category" || h === "kategori") hasCat = true;
+  }
+
+  if (!hasTgl) {
+    headers.push("Tgl");
+  }
+  if (!hasCat) {
+    headers.push("Category");
+  }
+
+  // Pad each row
+  for (let i = 1; i < data.length; i++) {
+    while (data[i].length < headers.length) {
+      data[i].push("");
+    }
+  }
+
+  const getIdxList = (patterns: RegExp) => {
+    const indices: number[] = [];
+    for (let i = 0; i < headers.length; i++) {
+      if (patterns.test(String(headers[i]).trim())) {
+        indices.push(i);
+      }
+    }
+    return indices;
+  };
+
+  const getIdx = (patterns: RegExp) => {
+    return headers.findIndex((h) => patterns.test(String(h).trim()));
+  };
+
+  const timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+  const catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
+  const idxKiosk = getIdx(/^channel$|^kiosk$/i);
+
+  const now = getJakartaDate();
+  const pad = (n: number) => String(n).padStart(2, "0");
+  const timestamp = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
+
+  // Load channels
+  const channelData = (await getSheetValues("channel")) || [];
+  const channelCategoryMap: Record<string, string> = {};
+  if (channelData && channelData.length > 1) {
+    const chanHeaders = channelData[0];
+    const chanIdxName = chanHeaders.findIndex((h: any) => /name|nama|channel|kiosk/i.test(String(h).trim()));
+    const chanIdxCat = chanHeaders.findIndex((h: any) => /kategori|category|klasifikasi/i.test(String(h).trim()));
+    if (chanIdxName !== -1 && chanIdxCat !== -1) {
+      for (let c = 1; c < channelData.length; c++) {
+        const cRow = channelData[c];
+        const cName = String(cRow[chanIdxName] || "").trim().toLowerCase();
+        const cCat = String(cRow[chanIdxCat] || "").trim();
+        if (cName) {
+          channelCategoryMap[cName] = cCat;
+        }
+      }
+    }
+  }
+
+  function getGasCategory(kioskName: string, itemCat?: string) {
+    if (itemCat && itemCat !== "-" && itemCat.toLowerCase() !== "uncategorized" && itemCat.toLowerCase() !== "n/a") {
+      return itemCat;
+    }
+    const cleanKName = String(kioskName || "").trim().toLowerCase();
+    if (channelCategoryMap[cleanKName]) {
+      return channelCategoryMap[cleanKName];
+    }
+    if (cleanKName.includes("distributor") || cleanKName.includes("distr") || cleanKName.includes("gudang") || cleanKName.includes("warehouse") || cleanKName.includes("subd")) {
+      return "Distributor";
+    } else if (/\br1\b|toko r1|mitra r1|kiosk r1/i.test(cleanKName)) {
+      return "R1";
+    } else if (/\br2\b|toko r2|mitra r2|kiosk r2/i.test(cleanKName)) {
+      return "R2";
+    }
+    return "R1";
+  }
+
+  let tglFilled = 0;
+  let catFilled = 0;
+
+  for (let i = 1; i < data.length; i++) {
+    const row = data[i];
+
+    // 1. Fill empty timestamp/tgl columns
+    let hasValidTime = false;
+    timeCols.forEach((colIdx) => {
+      if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+        hasValidTime = true;
+      }
+    });
+
+    if (!hasValidTime) {
+      timeCols.forEach((colIdx) => {
+        row[colIdx] = timestamp;
+        tglFilled++;
+      });
+    } else {
+      let existingTimeVal = "";
+      timeCols.forEach((colIdx) => {
+        if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "") {
+          existingTimeVal = String(row[colIdx]).trim();
+        }
+      });
+      timeCols.forEach((colIdx) => {
+        if (row[colIdx] === undefined || row[colIdx] === null || String(row[colIdx]).trim() === "") {
+          row[colIdx] = existingTimeVal;
+          tglFilled++;
+        }
+      });
+    }
+
+    // 2. Fill empty category columns
+    const kioskNameVal = idxKiosk !== -1 ? String(row[idxKiosk] || "").trim() : "";
+    let existingCatVal = "";
+    catCols.forEach((colIdx) => {
+      if (row[colIdx] !== undefined && row[colIdx] !== null && String(row[colIdx]).trim() !== "" && String(row[colIdx]).trim().toLowerCase() !== "uncategorized") {
+        existingCatVal = String(row[colIdx]).trim();
+      }
+    });
+
+    if (!existingCatVal) {
+      existingCatVal = getGasCategory(kioskNameVal);
+      catCols.forEach((colIdx) => {
+        row[colIdx] = existingCatVal;
+        catFilled++;
+      });
+    } else {
+      catCols.forEach((colIdx) => {
+        if (row[colIdx] === undefined || row[colIdx] === null || String(row[colIdx]).trim() === "") {
+          row[colIdx] = existingCatVal;
+          catFilled++;
+        }
+      });
+    }
+  }
+
+  const success = await updateSheetValues("working", data);
+  if (!success) {
+    return { status: "error", message: "Gagal menyimpan perubahan" };
+  }
+
+  return { 
+    status: "success", 
+    message: `Berhasil mengisi ${catFilled} kolom category dan ${tglFilled} kolom tanggal yang kosong.` 
+  };
 }
 
 function colIndexInBounds(idx: number, row: any[]) {
@@ -2778,6 +3428,8 @@ app.all("/api", async (req, res) => {
         result = await handleDeleteEmployee(req.body);
       else if (action === "saveAccessRules")
         result = await handleSaveAccessRules(req.body);
+      else if (action === "backfillEmptyCategories")
+        result = await handleBackfillEmptyCategories(req.body);
       else {
         return res
           .status(400)

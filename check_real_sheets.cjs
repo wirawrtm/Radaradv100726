@@ -6,6 +6,11 @@ const privateKey = process.env.GOOGLE_PRIVATE_KEY
   ? process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n')
   : undefined;
 
+if (!spreadsheetId || !clientEmail || !privateKey) {
+  console.log('Credentials missing from process.env');
+  process.exit(0);
+}
+
 const auth = new google.auth.JWT({
   email: clientEmail,
   key: privateKey,
@@ -16,26 +21,40 @@ const sheets = google.sheets({ version: 'v4', auth });
 
 async function run() {
   try {
-    const resWorking = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: 'working!A1:O100', // Let's check first 100 rows
-    });
-    const workingRows = resWorking.data.values || [];
-    console.log('Total working rows in Google Sheet:', workingRows.length);
-    if (workingRows.length > 0) {
-      console.log('Working Headers:', workingRows[0]);
-      console.log('First data row:', workingRows[1]);
-    }
-
     const resChannel = await sheets.spreadsheets.values.get({
       spreadsheetId,
-      range: 'channel!A1:O100',
+      range: 'channel!A1:G1500',
     });
     const channelRows = resChannel.data.values || [];
-    console.log('Total channel rows in Google Sheet:', channelRows.length);
-    if (channelRows.length > 0) {
-      console.log('Channel Headers:', channelRows[0]);
-    }
+    console.log('Total channel rows in real sheet:', channelRows.length);
+    const headers = channelRows[0];
+    console.log('Headers:', headers);
+
+    console.log('\nSearch "variyan" in channel rows:');
+    channelRows.forEach((row, idx) => {
+      const rowStr = JSON.stringify(row).toLowerCase();
+      if (rowStr.includes('variyan') || rowStr.includes('ariadi')) {
+        console.log(`Row ${idx + 1}:`, row);
+      }
+    });
+
+    const resWorking = await sheets.spreadsheets.values.get({
+      spreadsheetId,
+      range: 'working!A1:AK1000',
+    });
+    const workingRows = resWorking.data.values || [];
+    console.log('Total working rows in real sheet:', workingRows.length);
+    const workingHeaders = workingRows[0];
+    console.log('Working Headers:', workingHeaders);
+
+    console.log('\nSearch "variyan" or "ariadi" in working rows:');
+    workingRows.forEach((row, idx) => {
+      const rowStr = JSON.stringify(row).toLowerCase();
+      if (rowStr.includes('variyan') || rowStr.includes('ariadi')) {
+        console.log(`Row ${idx + 1}:`, row);
+      }
+    });
+
   } catch (err) {
     console.error('Error:', err);
   }

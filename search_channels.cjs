@@ -1,57 +1,26 @@
-const { google } = require('googleapis');
+const fs = require('fs');
+const db = JSON.parse(fs.readFileSync('local_sheets_db.json', 'utf8'));
+const channel = db.channel || [];
 
-const spreadsheetId = process.env.GOOGLE_SPREADSHEET_ID;
-const clientEmail = process.env.GOOGLE_SERVICE_ACCOUNT_EMAIL;
-const privateKey = process.env.GOOGLE_PRIVATE_KEY
-  ? process.env.GOOGLE_PRIVATE_KEY.replace(/\\n/g, '\n')
-  : undefined;
+console.log('Channel headers:', channel[0]);
+console.log('Sample channels:');
+channel.slice(1, 20).forEach((c, idx) => console.log(idx + 1, c));
 
-const auth = new google.auth.JWT({
-  email: clientEmail,
-  key: privateKey,
-  scopes: ['https://www.googleapis.com/auth/spreadsheets'],
+console.log('\nSearch "variyan" in channel rows:');
+channel.forEach((c, idx) => {
+  const rowStr = JSON.stringify(c).toLowerCase();
+  if (rowStr.includes('variyan') || rowStr.includes('ariadi')) {
+    console.log(`Row ${idx + 1}:`, c);
+  }
 });
 
-const sheets = google.sheets({ version: 'v4', auth });
-
-async function run() {
-  try {
-    const res = await sheets.spreadsheets.values.get({
-      spreadsheetId,
-      range: 'channel!A1:G1500',
-    });
-    const rows = res.data.values || [];
-    const targets = [
-      'TRISHAKTI',
-      'TANI SUBUR AGRO',
-      'Lemsi Triguna',
-      'BINGEI AGUNG',
-      'Sentra Agronusa',
-      'KARISMA INDOAGRO',
-      'APOTIK TANI',
-      'AGRO KIMIA ASIA',
-      'BINTANG TANI GROUP',
-      'INAGRI JAYA',
-      'CAHAYA KARUNIA',
-      'HIJAU BUMI',
-      'SEMI',
-      'PANCA AGRO',
-      'SAPROTAN',
-    ];
-    rows.forEach((row, idx) => {
-      const name = row[0] || '';
-      const group = row[1] || '';
-      const cat = row[2] || '';
-      const prov = row[5] || '';
-      const pic = row[6] || '';
-      
-      const matched = targets.some(t => name.toLowerCase().includes(t.toLowerCase()));
-      if (matched) {
-        console.log(`Row ${idx + 1}: Name='${name}', Group='${group}', Cat='${cat}', Prov='${prov}', PIC='${pic}'`);
-      }
-    });
-  } catch (err) {
-    console.error('Error:', err);
+console.log('\nSearch "west" in PIC column of channels:');
+const picIdx = channel[0].findIndex(h => /pic/i.test(h));
+console.log('picIdx:', picIdx);
+channel.forEach((c, idx) => {
+  if (idx === 0) return;
+  const pic = String(c[picIdx] || '').trim().toLowerCase();
+  if (pic.includes('west') || pic.includes('variyan') || pic.includes('ariadi')) {
+    console.log(`Row ${idx + 1}:`, c);
   }
-}
-run();
+});
