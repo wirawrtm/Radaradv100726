@@ -1103,7 +1103,12 @@ const PartnerEditModal = ({
               type="text"
               value={partnerName}
               onChange={(e) => setPartnerName(e.target.value)}
-              className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] focus:border-primary focus:ring-1 focus:ring-primary/10 rounded-xl px-4 text-xs font-bold text-[#111] outline-none transition-all"
+              disabled={!isAdd}
+              className={`w-full h-11 border border-[#edecff] rounded-xl px-4 text-xs font-bold outline-none transition-all ${
+                !isAdd
+                  ? "bg-gray-100 cursor-not-allowed text-gray-400"
+                  : "bg-[#fbf8ff] text-[#111] focus:border-primary focus:ring-1 focus:ring-primary/10"
+              }`}
               placeholder="Contoh: Kios Mandiri Tani"
               required
             />
@@ -1386,7 +1391,12 @@ const EmployeeEditModal = ({
               value={name}
               onChange={(e) => setName(e.target.value)}
               required
-              className="w-full h-11 bg-[#fbf8ff] border border-[#edecff] focus:border-primary focus:ring-1 focus:ring-primary/10 rounded-full px-4 text-xs font-semibold text-[#111] outline-none transition-all"
+              disabled={!isAdd}
+              className={`w-full h-11 border border-[#edecff] rounded-full px-4 text-xs font-semibold outline-none transition-all ${
+                !isAdd
+                  ? "bg-gray-100 cursor-not-allowed text-gray-400"
+                  : "bg-[#fbf8ff] text-[#111] focus:border-primary focus:ring-1 focus:ring-primary/10"
+              }`}
               placeholder="Masukkan nama"
             />
           </div>
@@ -3092,7 +3102,8 @@ const Dashboard = ({
         const k = cleanForMatch(d.kiosk);
         const l = cleanForMatch(d.lot);
         const h = cleanForMatch(d.hybrid);
-        const key = `${k}_${l}_${h}`;
+        const u = cleanForMatch(d.user || d.pic || "");
+        const key = `${k}_${l}_${h}_${u}`;
         if (!groupedMap[key]) {
           groupedMap[key] = { ...d };
         } else {
@@ -4273,7 +4284,14 @@ const Dashboard = ({
       "nov",
       "des",
     ];
-    const currentMonthIdx = new Date().getMonth();
+    let currentMonthIdx = new Date().getMonth();
+    if (filterBelowMonth && filterBelowMonth !== "All") {
+      const parts = filterBelowMonth.split(" ");
+      const mIdx = INDO_MONTHS.indexOf(parts[0]);
+      if (mIdx !== -1) {
+        currentMonthIdx = mIdx;
+      }
+    }
     const currentMonthKey = monthKeys[currentMonthIdx];
     const updColName = `upd_${currentMonthKey}`;
     const visitedKiosksByUser: Record<string, Set<string>> = {};
@@ -4367,6 +4385,56 @@ const Dashboard = ({
     const percentage =
       stat.total > 0 ? Math.round((stat.totalVisited / stat.total) * 100) : 0;
     return { visited: stat.totalVisited, total: stat.total, percentage };
+  };
+
+  const isKioskVisited = (kioskName: string) => {
+    const cleanK = cleanForMatch(kioskName);
+    const monthKeys = [
+      "jan",
+      "feb",
+      "mar",
+      "apr",
+      "mei",
+      "jun",
+      "jul",
+      "ags",
+      "sep",
+      "okt",
+      "nov",
+      "des",
+    ];
+    let currentMonthIdx = new Date().getMonth();
+    if (filterBelowMonth && filterBelowMonth !== "All") {
+      const parts = filterBelowMonth.split(" ");
+      const mIdx = INDO_MONTHS.indexOf(parts[0]);
+      if (mIdx !== -1) {
+        currentMonthIdx = mIdx;
+      }
+    }
+    const currentMonthKey = monthKeys[currentMonthIdx];
+    const updColName = `upd_${currentMonthKey}`;
+    return rawWorkingData.some((item) => {
+      if (!item.kiosk) return false;
+      if (cleanForMatch(item.kiosk) !== cleanK) return false;
+      const updVal = String(item[updColName] || "")
+        .trim()
+        .toLowerCase();
+      return updVal === "sales";
+    });
+  };
+
+  const isRowVisitZero = (rowName: string) => {
+    const cleanName = cleanForMatch(rowName);
+    const stat = teamStats.find((s) => cleanForMatch(s.name) === cleanName);
+    if (stat) {
+      return stat.totalVisited === 0;
+    }
+    // Check if it matches a kiosk name
+    const isKiosk = kiosks.some((k) => cleanForMatch(k.name) === cleanName);
+    if (isKiosk) {
+      return !isKioskVisited(rowName);
+    }
+    return false;
   };
 
   const mappedChannelsByPic = useMemo(() => {
@@ -4560,13 +4628,15 @@ const Dashboard = ({
       itemUser?: string,
       itemArea?: string,
       itemCategory?: string,
+      itemLot?: string,
+      itemPic?: string,
     ) => {
       const cleanKName = cleanForMatch(kioskName);
       const kInfo =
         kiosksMapByCleanName[cleanKName] ||
         kiosks.find((k) => matchNames(k.name, kioskName)) ||
         {};
-      const rawPic = normalizeName(String(itemUser || kInfo.pic || "Unknown"));
+      const rawPic = normalizeName(getResolvedPic(kioskName, kInfo.pic, itemUser, itemLot, itemPic));
       const pic = getDdaOfUser(rawPic, userData?.name, computedTeamProfiles);
       let upline = normalizeName(String(kInfo.upline || ""));
       if (pic.toLowerCase() === "listianto") {
@@ -4625,7 +4695,7 @@ const Dashboard = ({
     const targetMonthCol = monthCols[currentMonth];
 
     rawWorkingData.forEach((d) => {
-      const h = resolveHierarchy(d.kiosk, d.user, d.area, d.category);
+      const h = resolveHierarchy(d.kiosk, d.user, d.area, d.category, d.lot, d.pic);
       const crops =
         d.crops && String(d.crops).trim() !== ""
           ? d.crops
@@ -4633,8 +4703,7 @@ const Dashboard = ({
 
       const dateObj = parseDateForPog(d.timestamp);
       const t = dateObj.getTime();
-
-      const key = `${d.kiosk}_${String(d.lot).trim().toUpperCase()}_${d.hybrid}`;
+      const key = `${d.kiosk}_${String(d.lot).trim().toUpperCase()}_${d.hybrid}_${cleanForMatch(h.pic || "")}`;
       if (!lotMap[key]) {
         lotMap[key] = {
           kiosk: d.kiosk,
@@ -4768,7 +4837,7 @@ const Dashboard = ({
       const cleanKName = cleanForMatch(d.kiosk);
       const kInfo =
         kiosks.find((k) => cleanForMatch(k.name) === cleanKName) || {};
-      const rawPic = normalizeName(String(d.user || kInfo.pic || "Unknown"));
+      const rawPic = normalizeName(getResolvedPic(d.kiosk, kInfo.pic, d.user, d.lot, d.pic));
       const pic = getDdaOfUser(rawPic, userData?.name, computedTeamProfiles);
       if (pic && pic !== "Unknown") teamsSet.add(String(pic).trim());
     });
@@ -4788,7 +4857,7 @@ const Dashboard = ({
         const cleanKName = cleanForMatch(d.kiosk);
         const kInfo =
           kiosks.find((k) => cleanForMatch(k.name) === cleanKName) || {};
-        const rawPic = normalizeName(String(d.user || kInfo.pic || "Unknown"));
+        const rawPic = normalizeName(getResolvedPic(d.kiosk, kInfo.pic, d.user, d.lot, d.pic));
         const pic = getDdaOfUser(rawPic, userData?.name, computedTeamProfiles);
         const matchedMember = teamMembers.find((m) => matchNames(m, pic));
         const area =
@@ -4895,13 +4964,15 @@ const Dashboard = ({
       itemUser?: string,
       itemArea?: string,
       itemCategory?: string,
+      itemLot?: string,
+      itemPic?: string,
     ) => {
       const cleanKName = cleanForMatch(kioskName);
       const kInfo =
         kiosksMapByCleanName[cleanKName] ||
         kiosks.find((k) => matchNames(k.name, kioskName)) ||
         {};
-      const rawPic = normalizeName(String(itemUser || kInfo.pic || "Unknown"));
+      const rawPic = normalizeName(getResolvedPic(kioskName, kInfo.pic, itemUser, itemLot, itemPic));
       const pic = getDdaOfUser(rawPic, userData?.name, computedTeamProfiles);
       let upline = normalizeName(String(kInfo.upline || ""));
       if (pic.toLowerCase() === "listianto") {
@@ -4941,13 +5012,13 @@ const Dashboard = ({
         return;
       }
 
-      const h = resolveHierarchy(d.kiosk, d.user, d.area, d.category);
+      const h = resolveHierarchy(d.kiosk, d.user, d.area, d.category, d.lot, d.pic);
       const crops =
         d.crops && String(d.crops).trim() !== ""
           ? d.crops
           : "Uncategorized Crops";
 
-      const key = `${d.kiosk}_${String(d.lot).trim().toUpperCase()}_${d.hybrid}`;
+      const key = `${d.kiosk}_${String(d.lot).trim().toUpperCase()}_${d.hybrid}_${cleanForMatch(h.pic || "")}`;
       if (!lotMap[key]) {
         lotMap[key] = {
           kiosk: d.kiosk,
@@ -5158,7 +5229,7 @@ const Dashboard = ({
       if (filterBelowTeam && filterBelowTeam !== "All") {
         const kName = cleanForMatch(d.kiosk);
         const kInfo = kiosks.find((k) => cleanForMatch(k.name) === kName) || {};
-        const rawPic = normalizeName(String(d.user || kInfo.pic || "Unknown"));
+        const rawPic = normalizeName(getResolvedPic(d.kiosk, kInfo.pic, d.user, d.lot, d.pic));
         const pic = getDdaOfUser(
           rawPic,
           userData?.name,
@@ -5171,7 +5242,7 @@ const Dashboard = ({
       if (filterBelowArea && filterBelowArea !== "All") {
         const kName = cleanForMatch(d.kiosk);
         const kInfo = kiosks.find((k) => cleanForMatch(k.name) === kName) || {};
-        const rawPic = normalizeName(String(d.user || kInfo.pic || "Unknown"));
+        const rawPic = normalizeName(getResolvedPic(d.kiosk, kInfo.pic, d.user, d.lot, d.pic));
         const pic = getDdaOfUser(
           rawPic,
           userData?.name,
@@ -6256,7 +6327,7 @@ const Dashboard = ({
         const kClean = cleanForMatch(item.kiosk);
         const kioskInfo = kiosksMapByCleanName[kClean] || {};
         const rawPic = normalizeName(
-          String(item.user || kioskInfo.pic || "Unknown"),
+          getResolvedPic(item.kiosk, kioskInfo.pic, item.user, item.lot, item.pic),
         );
         const picName = getDdaOfUser(
           rawPic,
@@ -6364,7 +6435,7 @@ const Dashboard = ({
         kiosks.find((k) => matchNames(k.name, item.kiosk)) ||
         {};
       const rawPic = normalizeName(
-        String(item.user || kioskInfo.pic || "Unknown"),
+        getResolvedPic(item.kiosk, kioskInfo.pic, item.user, item.lot, item.pic),
       );
       const pic = getDdaOfUser(rawPic, userData?.name, computedTeamProfiles);
       let upline = normalizeName(String(kioskInfo.upline || ""));
@@ -7524,7 +7595,7 @@ const Dashboard = ({
     // Determine level badge style
     const levelVal = row.level;
     const levelLabel = levelVal !== undefined ? `Level ${levelVal}` : "";
-    const isZeroTotal = row.selectedTotal === 0;
+    const isZeroTotal = isRowVisitZero(row.name);
 
     return (
       <div
@@ -7556,7 +7627,7 @@ const Dashboard = ({
               </span>
               {isZeroTotal && (
                 <span className="text-[7.5px] font-extrabold bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full shrink-0 uppercase tracking-wider">
-                  No Activity
+                  Belum Dikunjungi
                 </span>
               )}
               {row.isLeaf &&
@@ -7654,7 +7725,7 @@ const Dashboard = ({
     child: any,
     depth = 0,
   ): React.ReactNode => {
-    const isChildZeroTeam = child.selectedTotal === 0;
+    const isChildZeroTeam = isRowVisitZero(child.name);
     const hasSubChildren = child.children && child.children.length > 0;
     const isSubExpanded = !!expandedRows[child.name];
 
@@ -7695,7 +7766,7 @@ const Dashboard = ({
                   </span>
                   {isChildZeroTeam && (
                     <span className="text-[7.5px] bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full shrink-0 uppercase tracking-wider animate-pulse font-bold">
-                      No Activity
+                      Belum Dikunjungi
                     </span>
                   )}
                 </span>
@@ -7786,12 +7857,7 @@ const Dashboard = ({
     child: any,
     depth = 0,
   ): React.ReactNode => {
-    const isChildZeroTeam =
-      child.lastQty === 0 &&
-      child.sellIn === 0 &&
-      child.sellOut === 0 &&
-      child.totalInv === 0 &&
-      child.currentQty === 0;
+    const isChildZeroTeam = isRowVisitZero(child.name);
     const hasSubChildren = child.children && child.children.length > 0;
     const isSubExpanded = !!pogExpandedRows[child.name];
 
@@ -7832,7 +7898,7 @@ const Dashboard = ({
                   </span>
                   {isChildZeroTeam && (
                     <span className="text-[7.5px] bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wider">
-                      No Activity
+                      Belum Dikunjungi
                     </span>
                   )}
                 </span>
@@ -8016,12 +8082,7 @@ const Dashboard = ({
     // Determine level badge style
     const levelVal = row.level;
     const levelLabel = levelVal !== undefined ? `Level ${levelVal}` : "";
-    const isZeroPogActivity =
-      row.lastQty === 0 &&
-      row.sellIn === 0 &&
-      row.sellOut === 0 &&
-      row.totalInv === 0 &&
-      row.currentQty === 0;
+    const isZeroPogActivity = isRowVisitZero(row.name);
 
     return (
       <div
@@ -8053,7 +8114,7 @@ const Dashboard = ({
               </span>
               {isZeroPogActivity && (
                 <span className="text-[7.5px] font-extrabold bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full shrink-0 uppercase tracking-wider">
-                  No Activity
+                  Belum Dikunjungi
                 </span>
               )}
               {row.isLeaf && pogSubGroupBy === "channel" && row.category && (
@@ -11413,9 +11474,7 @@ const Dashboard = ({
                                   renderRecursiveSubordinate(child),
                                 )
                               : row.children.map((child, j) => {
-                                  const isChildZeroTeam =
-                                    summarySubGroupBy === "subordinate" &&
-                                    child.selectedTotal === 0;
+                                  const isChildZeroTeam = isRowVisitZero(child.name);
                                   return (
                                     <div
                                       key={`${i}-${j}`}
@@ -11435,7 +11494,7 @@ const Dashboard = ({
                                             </span>
                                             {isChildZeroTeam && (
                                               <span className="text-[7.5px] bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wider">
-                                                No Activity
+                                                Belum Dikunjungi
                                               </span>
                                             )}
                                             {summarySubGroupBy === "channel" &&
@@ -11716,14 +11775,8 @@ const Dashboard = ({
                                 ? row.children.map((child: any) =>
                                     renderRecursivePogSubordinate(child),
                                   )
-                                : row.children.map((child, j) => {
-                                    const isChildZeroTeam =
-                                      child.lastQty === 0 &&
-                                      child.sellIn === 0 &&
-                                      child.sellOut === 0 &&
-                                      child.totalInv === 0 &&
-                                      child.currentQty === 0 &&
-                                      (child.idleStock || 0) === 0;
+                               : row.children.map((child, j) => {
+                                    const isChildZeroTeam = isRowVisitZero(child.name);
                                     return (
                                       <div
                                         key={`${i}-${j}`}
@@ -11743,7 +11796,7 @@ const Dashboard = ({
                                               </span>
                                               {isChildZeroTeam && (
                                                 <span className="text-[7.5px] bg-red-100 text-red-600 px-1.5 py-0.5 rounded-full font-bold uppercase tracking-wider">
-                                                  No Activity
+                                                  Belum Dikunjungi
                                                 </span>
                                               )}
                                               {pogSubGroupBy === "channel" &&
@@ -13175,6 +13228,24 @@ const CustomXAxisTick = (props: any) => {
       </text>
     </g>
   );
+};
+
+
+
+
+const getResolvedPic = (kioskName: string, kioskPic: any, itemUser: any, itemLot?: any, itemPic?: any) => {
+  // Prioritize checker (itemUser) over kiosk PIC
+  const validUser = itemUser && String(itemUser).trim() !== "" && String(itemUser).trim().toLowerCase() !== "unknown";
+  if (validUser) {
+    return String(itemUser);
+  }
+
+  const validItemPic = itemPic && String(itemPic).trim() !== "" && String(itemPic).trim().toLowerCase() !== "unknown";
+  if (validItemPic) {
+    return String(itemPic);
+  }
+
+  return String(kioskPic || "Unknown");
 };
 
 export default function App() {

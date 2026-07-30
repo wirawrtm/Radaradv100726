@@ -128,6 +128,7 @@ const privateKey = process.env.GOOGLE_PRIVATE_KEY
   : undefined;
 
 const isDirectConfigured = !!(spreadsheetId && clientEmail && privateKey);
+let useLocalDbOnly = false;
 
 console.log(
   `[Google Sheets API] Direct connection configured: ${isDirectConfigured}`,
@@ -136,7 +137,7 @@ console.log(
 let sheetsClient: any = null;
 
 function getSheetsClient() {
-  if (!isDirectConfigured) return null;
+  if (!isDirectConfigured || useLocalDbOnly) return null;
   if (!sheetsClient) {
     try {
       const auth = new google.auth.JWT({
@@ -481,9 +482,14 @@ function invalidateCache(sheetName: string) {
   delete activeRequests[sheetName];
 }
 
+function clearAllCaches() {
+  Object.keys(cacheMap).forEach((key) => delete cacheMap[key]);
+  Object.keys(activeRequests).forEach((key) => delete activeRequests[key]);
+}
+
 // Fetch helper from a specified sheet
 async function getSheetValues(sheetName: string): Promise<any[][] | null> {
-  if (!isDirectConfigured) {
+  if (!isDirectConfigured || useLocalDbOnly) {
     initLocalDb();
     if (fs.existsSync(LOCAL_DB_PATH)) {
       try {
@@ -533,8 +539,26 @@ async function getSheetValues(sheetName: string): Promise<any[][] | null> {
         // Ignore seed error
       }
       return data;
-    } catch (e) {
-      console.error(`Error reading sheet ${sheetName} from API:`, e);
+    } catch (e: any) {
+      const errorMsg = e?.message || String(e);
+      const isPermissionOrAuthError =
+        errorMsg.includes("permission") ||
+        errorMsg.includes("caller does not have permission") ||
+        errorMsg.includes("auth") ||
+        errorMsg.includes("key") ||
+        errorMsg.includes("credential") ||
+        errorMsg.includes("not found") ||
+        errorMsg.includes("403") ||
+        errorMsg.includes("401") ||
+        errorMsg.includes("404");
+
+      if (isPermissionOrAuthError) {
+        useLocalDbOnly = true;
+        console.warn(`[Google Sheets API] Permission or configuration error detected reading sheet ${sheetName}: ${errorMsg}. Dynamically switching permanently to local DB fallback.`);
+      } else {
+        console.error(`Error reading sheet ${sheetName} from API:`, e);
+      }
+
       if (fs.existsSync(LOCAL_DB_PATH)) {
         try {
           const db = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, "utf8"));
@@ -573,7 +597,7 @@ async function updateSheetValues(
     return sanitizedRow;
   });
 
-  if (!isDirectConfigured) {
+  if (!isDirectConfigured || useLocalDbOnly) {
     initLocalDb();
     try {
       let db: Record<string, any[][]> = {};
@@ -617,8 +641,26 @@ async function updateSheetValues(
       // Ignore sync error
     }
     return true;
-  } catch (e) {
-    console.error(`Error updating sheet ${sheetName}:`, e);
+  } catch (e: any) {
+    const errorMsg = e?.message || String(e);
+    const isPermissionOrAuthError =
+      errorMsg.includes("permission") ||
+      errorMsg.includes("caller does not have permission") ||
+      errorMsg.includes("auth") ||
+      errorMsg.includes("key") ||
+      errorMsg.includes("credential") ||
+      errorMsg.includes("not found") ||
+      errorMsg.includes("403") ||
+      errorMsg.includes("401") ||
+      errorMsg.includes("404");
+
+    if (isPermissionOrAuthError) {
+      useLocalDbOnly = true;
+      console.warn(`[Google Sheets API] Write permission or configuration error detected updating sheet ${sheetName}: ${errorMsg}. Dynamically switching permanently to local DB fallback.`);
+    } else {
+      console.error(`Error updating sheet ${sheetName}:`, e);
+    }
+
     try {
       initLocalDb();
       let db: Record<string, any[][]> = {};
@@ -644,7 +686,7 @@ async function appendSheetRow(
 ): Promise<boolean> {
   const sanitizedRow = (rowValues || []).map(cell => (cell === undefined || cell === null ? "" : cell));
 
-  if (!isDirectConfigured) {
+  if (!isDirectConfigured || useLocalDbOnly) {
     initLocalDb();
     try {
       let db: Record<string, any[][]> = {};
@@ -671,8 +713,42 @@ async function appendSheetRow(
     if (!currentValues) return false;
     currentValues.push(sanitizedRow);
     return await updateSheetValues(sheetName, currentValues);
-  } catch (e) {
-    console.error(`Error appending to sheet ${sheetName}:`, e);
+  } catch (e: any) {
+    const errorMsg = e?.message || String(e);
+    const isPermissionOrAuthError =
+      errorMsg.includes("permission") ||
+      errorMsg.includes("caller does not have permission") ||
+      errorMsg.includes("auth") ||
+      errorMsg.includes("key") ||
+      errorMsg.includes("credential") ||
+      errorMsg.includes("not found") ||
+      errorMsg.includes("403") ||
+      errorMsg.includes("401") ||
+      errorMsg.includes("404");
+
+    if (isPermissionOrAuthError) {
+      useLocalDbOnly = true;
+      console.warn(`[Google Sheets API] Write permission, auth, or not-found error detected on append: ${errorMsg}. Dynamically switching permanently to local DB fallback.`);
+    } else {
+      console.error(`Error appending to sheet ${sheetName}:`, e);
+    }
+
+    try {
+      initLocalDb();
+      let db: Record<string, any[][]> = {};
+      if (fs.existsSync(LOCAL_DB_PATH)) {
+        db = JSON.parse(fs.readFileSync(LOCAL_DB_PATH, "utf8"));
+      }
+      if (!db[sheetName]) {
+        db[sheetName] = [];
+      }
+      db[sheetName].push(sanitizedRow);
+      fs.writeFileSync(LOCAL_DB_PATH, JSON.stringify(db, null, 2), "utf8");
+      invalidateCache(sheetName);
+      return true;
+    } catch (fallbackErr) {
+      console.error(`Local DB fallback append also failed for ${sheetName}:`, fallbackErr);
+    }
     throw new Error(`Failed to append to sheet ${sheetName}`);
   }
 }
@@ -791,7 +867,7 @@ async function handleGetWorkingData(user: string) {
     kiosk: getIdx(/^channel$|^kiosk$/i),
     cat: getIdx(/category|kategori|klasifikasi|^cat/i),
     crops: getIdx(/^crops$/i),
-    time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
+    time: getIdx(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i),
     cond: getIdx(/^condition$|^kondisi$/i),
     dr: getIdx(/shipping|dr.*date|dr_date|^dr$/i),
     user: getIdx(/^name checker$|^nama checker$|^user$|^pic$|^checker$/i),
@@ -1759,7 +1835,7 @@ async function handleBatchActivity(body: any) {
   let hasCat = false;
   for (let i = 0; i < headers.length; i++) {
     const h = String(headers[i]).trim().toLowerCase();
-    if (h === "tgl") hasTgl = true;
+    if (h === "tgl" || h === "tanggal") hasTgl = true;
     if (h === "category" || h === "kategori") hasCat = true;
   }
 
@@ -1798,11 +1874,11 @@ async function handleBatchActivity(body: any) {
     return indices;
   };
 
-  const timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+  const timeCols = getIdxList(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i);
   const catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
 
   const idx = {
-    time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
+    time: getIdx(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i),
     kiosk: getIdx(/^channel$|^kiosk$/i),
     cat: getIdx(/^category$|^kategori$|^klasifikasi$|^cat$/i),
     user: getIdx(/^name checker$|^nama checker$|^user$|^pic$|^checker$/i),
@@ -2098,7 +2174,7 @@ async function handleConsolidateDatabase(body: any) {
   let hasCat = false;
   for (let i = 0; i < headers.length; i++) {
     const h = String(headers[i]).trim().toLowerCase();
-    if (h === "tgl") hasTgl = true;
+    if (h === "tgl" || h === "tanggal") hasTgl = true;
     if (h === "category" || h === "kategori") hasCat = true;
   }
 
@@ -2137,11 +2213,11 @@ async function handleConsolidateDatabase(body: any) {
     return indices;
   };
 
-  const timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+  const timeCols = getIdxList(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i);
   const catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
 
   const idx = {
-    time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
+    time: getIdx(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i),
     kiosk: getIdx(/^channel$|^kiosk$/i),
     cat: getIdx(/^category$|^kategori$|^klasifikasi$|^cat$/i),
     user: getIdx(/^name checker$|^nama checker$|^user$|^pic$|^checker$/i),
@@ -2364,16 +2440,33 @@ async function handleConsolidateDatabase(body: any) {
     }
 
     const lotUpper = String(lotVal).trim().toUpperCase();
-    let currentExp =
-      idx.exp !== -1 && colIndexInBounds(idx.exp, row) ? row[idx.exp] : "";
-    let currentDr =
-      idx.dr !== -1 && colIndexInBounds(idx.dr, row) ? row[idx.dr] : "";
+    let currentExp = "";
+    let currentDr = "";
 
+    // 1. Prioritize lookups from lotLookup (the source of truth 'dr' sheet)
+    if (lotLookup[lotUpper]) {
+      if (isValidVal(lotLookup[lotUpper].drDate)) {
+        currentDr = lotLookup[lotUpper].drDate;
+      }
+      if (isValidVal(lotLookup[lotUpper].expDate)) {
+        currentExp = lotLookup[lotUpper].expDate;
+      }
+    }
+
+    // 2. Fallback to existing row values if not available in lotLookup
+    if (!isValidVal(currentExp)) {
+      currentExp = idx.exp !== -1 && colIndexInBounds(idx.exp, row) ? row[idx.exp] : "";
+    }
+    if (!isValidVal(currentDr)) {
+      currentDr = idx.dr !== -1 && colIndexInBounds(idx.dr, row) ? row[idx.dr] : "";
+    }
+
+    // 3. Last fallback (extract exp from lot and default dr)
     if (!isValidVal(currentExp)) {
       currentExp = extractExpFromLot(lotUpper);
     }
-    if (!isValidVal(currentDr) && lotLookup[lotUpper]) {
-      currentDr = lotLookup[lotUpper].drDate;
+    if (!isValidVal(currentDr)) {
+      currentDr = "N/A";
     }
 
     if (!grouped[groupKey]) {
@@ -2512,6 +2605,20 @@ async function handleConsolidateDatabase(body: any) {
     const prevStock = safeParseFloat(g.monthlyQty[prevMonthIdx]);
     g.pog = prevStock - curStock;
 
+    // Force-resolve using the lotLookup source of truth
+    const lotUpper = String(g.lot).trim().toUpperCase();
+    if (lotLookup[lotUpper]) {
+      if (isValidVal(lotLookup[lotUpper].drDate)) {
+        g.dr = lotLookup[lotUpper].drDate;
+      }
+      if (isValidVal(lotLookup[lotUpper].expDate)) {
+        g.exp = lotLookup[lotUpper].expDate;
+      }
+    }
+    if (!isValidVal(g.exp)) {
+      g.exp = extractExpFromLot(lotUpper);
+    }
+
     if (isValidVal(g.dr) && g.dr !== "N/A") {
       g.dr = formatMyDate(parseGasDate(g.dr));
     }
@@ -2590,8 +2697,11 @@ async function handleConsolidateDatabase(body: any) {
     const now = getJakartaDate();
     const timestamp = `${pad(now.getDate())}/${pad(now.getMonth() + 1)}/${now.getFullYear()} ${pad(now.getHours())}:${pad(now.getMinutes())}:${pad(now.getSeconds())}`;
 
+    const isSales = g.updMonthVals[curMonthIdx] === "sales";
+    const resolvedTimestamp = isSales ? (g.originalTimestampStr || timestamp) : timestamp;
+
     timeCols.forEach((colIdx) => {
-      newRow[colIdx] = timestamp;
+      newRow[colIdx] = resolvedTimestamp;
     });
 
     if (idx.kiosk !== -1) newRow[idx.kiosk] = g.kiosk;
@@ -2618,7 +2728,7 @@ async function handleConsolidateDatabase(body: any) {
     monthIndices.forEach((colIdx, mIdx) => {
       if (colIdx !== -1) {
         newRow[colIdx] =
-          g.updMonthVals[mIdx] !== "" ? safeParseFloat(g.monthlyQty[mIdx]) : "";
+          (g.monthlyQty[mIdx] !== 0 || g.updMonthVals[mIdx] !== "") ? safeParseFloat(g.monthlyQty[mIdx]) : "";
       }
     });
 
@@ -2648,7 +2758,7 @@ async function handleBackfillEmptyCategories(body: any) {
   let hasCat = false;
   for (let i = 0; i < headers.length; i++) {
     const h = String(headers[i]).trim().toLowerCase();
-    if (h === "tgl") hasTgl = true;
+    if (h === "tgl" || h === "tanggal") hasTgl = true;
     if (h === "category" || h === "kategori") hasCat = true;
   }
 
@@ -2680,7 +2790,7 @@ async function handleBackfillEmptyCategories(body: any) {
     return headers.findIndex((h) => patterns.test(String(h).trim()));
   };
 
-  const timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+  const timeCols = getIdxList(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i);
   const catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
   const idxKiosk = getIdx(/^channel$|^kiosk$/i);
 
@@ -3388,6 +3498,14 @@ app.all("/api", async (req, res) => {
   console.log(
     `[API Call] Method: ${req.method}, Action: ${action}, User: ${user}`,
   );
+
+  if (req.method === "POST" || req.query.forceSync === "true" || req.body?.forceSync === true) {
+    if (useLocalDbOnly) {
+      console.log("[API Call] Re-enabling Google Sheets API and clearing caches for write/sync operation");
+      useLocalDbOnly = false;
+      clearAllCaches();
+    }
+  }
 
   try {
     let result: any = null;

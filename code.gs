@@ -488,7 +488,7 @@ function handleGetWorkingData(user) {
     kiosk: getIdx(/^channel$|^kiosk$/i),
     cat: getIdx(/category|kategori|klasifikasi|^cat/i),
     crops: getIdx(/^crops$/i),
-    time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
+    time: getIdx(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i),
     cond: getIdx(/^condition$|^kondisi$/i),
     dr: getIdx(/^shipping date$|^dr date$/i),
     user: getIdx(/^name checker$|^nama checker$|^user$|^pic$|^checker$/i),
@@ -1256,13 +1256,18 @@ function normalizePosition(pos) {
  * Helper: Formatter Tanggal DD/MMM/YY
  */
 function formatMyDate(dateObj) {
-  if (!dateObj || dateObj === "") return "N/A";
-  var date = new Date(dateObj);
-  if (isNaN(date.getTime())) return "N/A";
-  var day = String(date.getDate()).padStart(2, "0");
-  var months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
-  var year = String(date.getFullYear()).substring(2);
-  return day + "/" + months[date.getMonth()] + "/" + year;
+  if (!dateObj || dateObj === "" || dateObj === "N/A" || dateObj === "-" || dateObj === "null" || dateObj === "undefined") {
+    return "N/A";
+  }
+  var date = parseGasDate(dateObj);
+  if (date && !isNaN(date.getTime()) && date.getTime() !== 0) {
+    var day = String(date.getDate()).padStart(2, "0");
+    var months = ["JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"];
+    var year = String(date.getFullYear()).substring(2);
+    return day + "/" + months[date.getMonth()] + "/" + year;
+  }
+  var str = String(dateObj).trim();
+  return str || "N/A";
 }
 
 /**
@@ -1327,11 +1332,16 @@ function parseGasDate(val) {
       var dPart = parseInt(parts[0], 10);
       var mPart = parts[1];
       var yPart = parseInt(parts[2], 10);
+      if (yPart < 100) yPart += 2000;
       var m = parseInt(mPart, 10) - 1;
       if (isNaN(m)) {
         var months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+        var indoMonths = ["jan", "feb", "mar", "apr", "mei", "jun", "jul", "agu", "sep", "okt", "nov", "des"];
         var lowerM = mPart.toLowerCase();
         m = months.findIndex(function(name) { return lowerM.indexOf(name) === 0; });
+        if (m === -1) {
+          m = indoMonths.findIndex(function(name) { return lowerM.indexOf(name) === 0; });
+        }
         if (m === -1) m = 0;
       }
       return new Date(yPart, m, dPart);
@@ -1347,8 +1357,12 @@ function parseGasDate(val) {
       var m = parseInt(mPart, 10) - 1;
       if (isNaN(m)) {
         var months = ["jan", "feb", "mar", "apr", "may", "jun", "jul", "aug", "sep", "oct", "nov", "dec"];
+        var indoMonths = ["jan", "feb", "mar", "apr", "mei", "jun", "jul", "agu", "sep", "okt", "nov", "des"];
         var lowerM = mPart.toLowerCase();
         m = months.findIndex(function(name) { return lowerM.indexOf(name) === 0; });
+        if (m === -1) {
+          m = indoMonths.findIndex(function(name) { return lowerM.indexOf(name) === 0; });
+        }
         if (m === -1) m = 0;
       }
       return new Date(yPart, m, dPart);
@@ -1421,6 +1435,94 @@ function getUserProvince(userName, empData) {
 }
 
 /**
+ * Extract expiration date from Lot number
+ */
+function extractExpFromLot(lotNo) {
+  if (!lotNo) return "N/A";
+  var raw = String(lotNo).trim().toUpperCase();
+  if (!raw || raw === "N/A" || raw === "-") return "N/A";
+
+  var months = [
+    "JAN", "FEB", "MAR", "APR", "MAY", "JUN",
+    "JUL", "AUG", "SEP", "OCT", "NOV", "DEC"
+  ];
+
+  // Clean to alphanumeric
+  var clean = raw.replace(/[^A-Z0-9]/g, "");
+
+  // 1. Check for 8 digits DDMMYYYY
+  var digit8Matches = clean.match(/\d{8}/g);
+  if (digit8Matches) {
+    for (var i = 0; i < digit8Matches.length; i++) {
+      var mStr = digit8Matches[i];
+      var d = parseInt(mStr.slice(0, 2), 10);
+      var m = parseInt(mStr.slice(2, 4), 10);
+      var y = parseInt(mStr.slice(4, 8), 10);
+
+      if (m > 12 && d >= 1 && d <= 12) {
+        var temp = d; d = m; m = temp;
+      }
+      if (d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 2020 && y <= 2050) {
+        var dayStr = String(d).padStart(2, "0");
+        var yearStr = String(y).slice(-2);
+        return dayStr + "/" + months[m - 1] + "/" + yearStr;
+      }
+    }
+  }
+
+  // 2. Check for 6 digits (DDMMYY or YYMMDD)
+  var digit6Matches = clean.match(/\d{6}/g);
+  if (digit6Matches) {
+    for (var i = 0; i < digit6Matches.length; i++) {
+      var mStr = digit6Matches[i];
+      var d = parseInt(mStr.slice(0, 2), 10);
+      var m = parseInt(mStr.slice(2, 4), 10);
+      var y = parseInt(mStr.slice(4, 6), 10);
+
+      if (y >= 20 && y <= 50) {
+        if (m > 12 && d >= 1 && d <= 12) {
+          var temp = d; d = m; m = temp;
+        }
+        if (d >= 1 && d <= 31 && m >= 1 && m <= 12) {
+          var dayStr = String(d).padStart(2, "0");
+          var yearStr = String(y).padStart(2, "0");
+          return dayStr + "/" + months[m - 1] + "/" + yearStr;
+        }
+      }
+
+      var yy = parseInt(mStr.slice(0, 2), 10);
+      var mm = parseInt(mStr.slice(2, 4), 10);
+      var dd = parseInt(mStr.slice(4, 6), 10);
+      if (yy >= 20 && yy <= 50 && mm >= 1 && mm <= 12 && dd >= 1 && dd <= 31) {
+        var dayStr = String(dd).padStart(2, "0");
+        var yearStr = String(yy).padStart(2, "0");
+        return dayStr + "/" + months[mm - 1] + "/" + yearStr;
+      }
+    }
+  }
+
+  // 3. Fallback: match 6 digits in raw string
+  var match = raw.match(/(\d{2})(\d{2})(\d{2})/);
+  if (match) {
+    var d = parseInt(match[1], 10);
+    var m = parseInt(match[2], 10);
+    var y = parseInt(match[3], 10);
+
+    if (m > 12 && d >= 1 && d <= 12) {
+      var temp = d; d = m; m = temp;
+    }
+
+    if (d >= 1 && d <= 31 && m >= 1 && m <= 12 && y >= 20 && y <= 50) {
+      var dayStr = String(d).padStart(2, "0");
+      var yearStr = String(y).padStart(2, "0");
+      return dayStr + "/" + months[m - 1] + "/" + yearStr;
+    }
+  }
+
+  return "N/A";
+}
+
+/**
  * Batch activity processor mirroring Express handler
  */
 function handleBatchActivity(body) {
@@ -1435,7 +1537,7 @@ function handleBatchActivity(body) {
     var hasCat = false;
     for (var i = 0; i < headers.length; i++) {
       var h = String(headers[i]).trim().toLowerCase();
-      if (h === "tgl") hasTgl = true;
+      if (h === "tgl" || h === "tanggal") hasTgl = true;
       if (h === "category" || h === "kategori") hasCat = true;
     }
 
@@ -1475,11 +1577,11 @@ function handleBatchActivity(body) {
       return indices;
     };
 
-    var timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+    var timeCols = getIdxList(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i);
     var catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
 
     var idx = {
-      time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
+      time: getIdx(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i),
       kiosk: getIdx(/^channel$|^kiosk$/i),
       cat: getIdx(/^category$|^kategori$|^klasifikasi$|^cat$/i),
       user: getIdx(/^name checker$|^nama checker$|^user$|^pic$|^checker$/i),
@@ -1772,7 +1874,7 @@ function handleConsolidateDatabase(body) {
     var hasCat = false;
     for (var i = 0; i < headers.length; i++) {
       var h = String(headers[i]).trim().toLowerCase();
-      if (h === "tgl") hasTgl = true;
+      if (h === "tgl" || h === "tanggal") hasTgl = true;
       if (h === "category" || h === "kategori") hasCat = true;
     }
 
@@ -1812,11 +1914,11 @@ function handleConsolidateDatabase(body) {
       return indices;
     };
 
-    var timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+    var timeCols = getIdxList(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i);
     var catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
 
     var idx = {
-      time: getIdx(/^tgl$|^waktu$|^date$|^timestamp$/i),
+      time: getIdx(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i),
       kiosk: getIdx(/^channel$|^kiosk$/i),
       cat: getIdx(/^category$|^kategori$|^klasifikasi$|^cat$/i),
       user: getIdx(/^name checker$|^nama checker$|^user$|^pic$|^checker$/i),
@@ -2006,14 +2108,33 @@ function handleConsolidateDatabase(body) {
       }
 
       var lotUpper = String(lotVal).trim().toUpperCase();
-      var currentExp = (idx.exp !== -1 && colIndexInBounds(idx.exp, row)) ? row[idx.exp] : "";
-      var currentDr = (idx.dr !== -1 && colIndexInBounds(idx.dr, row)) ? row[idx.dr] : "";
+      var currentExp = "";
+      var currentDr = "";
 
-      if (!isValidVal(currentExp) && lotLookup[lotUpper]) {
-        currentExp = lotLookup[lotUpper].expDate;
+      // 1. Prioritize lookups from lotLookup (the source of truth 'dr' sheet)
+      if (lotLookup[lotUpper]) {
+        if (isValidVal(lotLookup[lotUpper].drDate)) {
+          currentDr = lotLookup[lotUpper].drDate;
+        }
+        if (isValidVal(lotLookup[lotUpper].expDate)) {
+          currentExp = lotLookup[lotUpper].expDate;
+        }
       }
-      if (!isValidVal(currentDr) && lotLookup[lotUpper]) {
-        currentDr = lotLookup[lotUpper].drDate;
+
+      // 2. Fallback to existing row values if not available in lotLookup
+      if (!isValidVal(currentExp)) {
+        currentExp = (idx.exp !== -1 && colIndexInBounds(idx.exp, row)) ? row[idx.exp] : "";
+      }
+      if (!isValidVal(currentDr)) {
+        currentDr = (idx.dr !== -1 && colIndexInBounds(idx.dr, row)) ? row[idx.dr] : "";
+      }
+
+      // 3. Last fallback (extract exp from lot and default dr)
+      if (!isValidVal(currentExp)) {
+        currentExp = extractExpFromLot(lotUpper);
+      }
+      if (!isValidVal(currentDr)) {
+        currentDr = "N/A";
       }
 
       if (!grouped[groupKey]) {
@@ -2141,6 +2262,20 @@ function handleConsolidateDatabase(body) {
       var prevStock = Number(g.monthlyQty[prevMonthIdx]) || 0;
       g.pog = prevStock - curStock;
 
+      // Force-resolve using the lotLookup source of truth
+      var lotUpper = String(g.lot).trim().toUpperCase();
+      if (lotLookup[lotUpper]) {
+        if (isValidVal(lotLookup[lotUpper].drDate)) {
+          g.dr = lotLookup[lotUpper].drDate;
+        }
+        if (isValidVal(lotLookup[lotUpper].expDate)) {
+          g.exp = lotLookup[lotUpper].expDate;
+        }
+      }
+      if (!isValidVal(g.exp)) {
+        g.exp = extractExpFromLot(lotUpper);
+      }
+
       if (isValidVal(g.dr) && g.dr !== "N/A") {
         g.dr = formatMyDate(parseGasDate(g.dr));
       }
@@ -2215,8 +2350,11 @@ function handleConsolidateDatabase(body) {
       var now = getJakartaDate();
       var timestamp = pad(now.getDate()) + "/" + pad(now.getMonth() + 1) + "/" + now.getFullYear() + " " + pad(now.getHours()) + ":" + pad(now.getMinutes()) + ":" + pad(now.getSeconds());
 
+      var isSales = g.updMonthVals[curMonthIdx] === "sales";
+      var resolvedTimestamp = isSales ? (g.originalTimestampStr || timestamp) : timestamp;
+
       timeCols.forEach(function(colIdx) {
-        newRow[colIdx] = timestamp;
+        newRow[colIdx] = resolvedTimestamp;
       });
       if (idx.kiosk !== -1) newRow[idx.kiosk] = g.kiosk;
       
@@ -2241,7 +2379,7 @@ function handleConsolidateDatabase(body) {
 
       monthIndices.forEach(function(colIdx, mIdx) {
         if (colIdx !== -1) {
-          newRow[colIdx] = g.updMonthVals[mIdx] !== "" ? Number(g.monthlyQty[mIdx]) || 0 : "";
+          newRow[colIdx] = (g.monthlyQty[mIdx] !== 0 || g.updMonthVals[mIdx] !== "") ? Number(g.monthlyQty[mIdx]) || 0 : "";
         }
       });
 
@@ -2428,7 +2566,7 @@ function handleBackfillEmptyCategories(body) {
     var hasCat = false;
     for (var i = 0; i < headers.length; i++) {
       var h = String(headers[i]).trim().toLowerCase();
-      if (h === "tgl") hasTgl = true;
+      if (h === "tgl" || h === "tanggal") hasTgl = true;
       if (h === "category" || h === "kategori") hasCat = true;
     }
 
@@ -2460,7 +2598,7 @@ function handleBackfillEmptyCategories(body) {
       return headers.findIndex(function(h) { return patterns.test(String(h).trim()); });
     };
 
-    var timeCols = getIdxList(/^tgl$|^waktu$|^date$|^timestamp$/i);
+    var timeCols = getIdxList(/^tgl$|^tanggal$|^waktu$|^date$|^timestamp$/i);
     var catCols = getIdxList(/^category$|^kategori$|^klasifikasi$|^cat$/i);
     var idxKiosk = getIdx(/^channel$|^kiosk$/i);
 
